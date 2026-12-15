@@ -38,21 +38,15 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m.enterCollectionPrompt(promptRenameCollection, item.CollectionID, item.Collection.Name), nil
 			}
 			return m.enterRenameTag(item.group()), nil
+		case key == "D" && item.Type == ItemCollection && item.CollectionID == "" && m.CollectionName == "":
+			m.Notice = "Not deleted: this spec was opened from " + m.Source + ", not from a saved project"
+			return m, nil
 		case key == "D" && m.canRename(*item):
 			confirm := *item
 			m.DeleteConfirm = &confirm
 			return m, nil
 		case key == "a" && item.Type == ItemCollection:
 			return m.enterCollectionAuth(item.Collection), nil
-		case key == "a" && item.Type == ItemMain:
-			return m.enterMainAuth(), nil
-		case key == "s" && item.Type == ItemMain:
-			if n := len(m.Spec.Spec.Servers); n > 1 {
-				m.SelectedServer = (m.SelectedServer + 1) % n
-			} else {
-				m.Notice = m.mainTitle() + " has no other servers"
-			}
-			return m, nil
 		case key == "s" && item.Type == ItemCollection:
 			return m.cycleCollectionServer(item.Collection), nil
 		case key == "V" && item.Type == ItemCollection:
@@ -77,9 +71,17 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch key {
 	case "ctrl+r":
-		if c := m.collection(m.currentCollectionID()); c != nil && c.Spec != "" {
+		c := m.collection(m.currentCollectionID())
+		if c == nil || c.Spec == "" {
+			c = m.collection("")
+		}
+		switch {
+		case c != nil && c.Spec != "" && c.Source != "":
 			m.Notice = "Updating " + c.Name + "..."
-			return m, importCmd(m.Store, m.Origin, []string{c.Source})
+			return m, importCmd(m.Store, []string{c.Source})
+		case c == nil || m.Source == "":
+			m.Notice = "There is no spec to update here"
+			return m, nil
 		}
 		m.SpecLoading = true
 		return m, m.reloadCmd()
@@ -186,13 +188,8 @@ func (m Model) renderTagLines(group listGroup, width int) []string {
 		desc += "  R: rename  D: delete"
 	}
 	lines := []string{boldStyle.Render(tagName), dimStyle.Render(desc), ""}
-	spec, endpoints := m.Spec, m.EndpointsByTag[tagName]
-	if group.CollectionID != "" {
-		endpoints = m.Specs[group.CollectionID].endpoints[tagName]
-		if own := m.Specs[group.CollectionID].ParsedSpec; own != nil {
-			spec = own
-		}
-	}
+	spec, _ := m.specOf(group.CollectionID)
+	endpoints := m.Specs[group.CollectionID].endpoints[tagName]
 	for _, t := range spec.Spec.Tags {
 		if t.Name == tagName && t.Description != "" {
 			lines = append(append(lines, renderMarkdown(t.Description, width)...), "")

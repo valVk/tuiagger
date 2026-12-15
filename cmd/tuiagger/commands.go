@@ -69,8 +69,7 @@ func parseArgs(args []string, flags map[string]bool) (positional []string, value
 	return positional, values, nil
 }
 
-// importCommand saves one or more specs. The first one of a new project is
-// its main spec; all others become collections in it.
+// importCommand adds one or more specs to a project, creating it if needed.
 func importCommand(args []string, stdout, stderr io.Writer) error {
 	positional, flags, err := parseArgs(args, map[string]bool{"--force": false})
 	if err != nil {
@@ -82,7 +81,7 @@ func importCommand(args []string, stdout, stderr io.Writer) error {
 	name, sources := positional[0], positional[1:]
 	_, force := flags["--force"]
 	if force && len(sources) > 1 {
-		return errors.New("--force replaces the main spec, so it takes only one")
+		return errors.New("--force replaces the first spec of the project, so it takes only one")
 	}
 
 	// Nothing is stored unless every spec can be read.
@@ -100,11 +99,9 @@ func importCommand(args []string, stdout, stderr io.Writer) error {
 		what := ""
 		switch {
 		case i == 0 && (isNew || force):
-			if _, err := storage.CreateCollection(name, contents[i], sources[i], force); err != nil {
+			if _, err := storage.CreateCollection(name, contents[i], sources[i], !isNew); err != nil {
 				return err
 			}
-		case !isNew && existing.Origin == sources[i]:
-			return fmt.Errorf("%s is the main spec of %s already; --force updates it and keeps everything else", sources[i], name)
 		default:
 			store, err := openStore(name)
 			if err != nil {
@@ -196,13 +193,29 @@ func validateCommand(args []string, stdout, stderr io.Writer) error {
 		problems += len(spec.Problems)
 		operations += len(spec.Endpoints)
 	}
-	check("", parsed)
+	if project.Source == "" {
+		parsed = nil // a stand-in
+	}
+	first := func(prefix string) {
+		if parsed != nil {
+			check(prefix, parsed)
+		}
+	}
 	if dir := collectionDir(project); dir != "" {
 		store, err := storage.NewStore(dir, "")
 		if err != nil {
 			return err
 		}
-		for _, c := range store.LoadSavedRequests().Collections {
+		collections := store.LoadSavedRequests().Collections
+		for _, c := range collections {
+			if c.ID == "" {
+				if len(collections) > 1 {
+					first(titleOf(c, parsed) + ": ")
+				} else {
+					first("")
+				}
+				continue
+			}
 			spec, err := runner.LoadSpec(store, c)
 			if err != nil {
 				return fmt.Errorf("collection %s: %w", request.Printable(c.Name), err)
@@ -211,6 +224,8 @@ func validateCommand(args []string, stdout, stderr io.Writer) error {
 				check(c.Name+": ", spec)
 			}
 		}
+	} else {
+		first("")
 	}
 	if problems > 0 {
 		fmt.Fprintf(stderr, "%d problems\n", problems)
@@ -218,6 +233,14 @@ func validateCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "No problems in %d operations\n", operations)
 	return nil
+}
+
+// titleOf names a collection, after its spec if it was never renamed.
+func titleOf(c storage.Collection, spec *openapi.ParsedSpec) string {
+	if c.Name == "" && spec != nil {
+		return runner.SpecTitle(spec)
+	}
+	return c.Name
 }
 
 func runCommand(args []string, stdout, stderr io.Writer) error {
@@ -244,10 +267,15 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	saved := store.LoadSavedRequests()
 	collections := map[string]*storage.Collection{}
 	specs := map[string]*openapi.ParsedSpec{}
-	order := map[string]int{} // ungrouped requests come first
+	order := map[string]int{}
 	for i := range saved.Collections {
 		c := &saved.Collections[i]
-		collections[c.ID], order[c.ID] = c, i+1
+		collections[c.ID], order[c.ID] = c, i
+		if c.ID == "" {
+			c.Name = titleOf(*c, parsed)
+			specs[""] = parsed
+			continue
+		}
 		if specs[c.ID], err = runner.LoadSpec(store, *c); err != nil {
 			return fmt.Errorf("collection %s: %w", request.Printable(c.Name), err)
 		}
@@ -293,34 +321,37 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 		if ctx.Err() != nil || (bail && failed > 0) {
 			break
 		}
-		spec, server := parsed.Spec, 0
 		collection := collections[saved.CollectionID]
+		if collection == nil {
+			collection = &storage.Collection{}
+		}
+		spec, server := parsed.Spec, 0
 		if own := specs[saved.CollectionID]; own != nil {
 			spec, server = own.Spec, collection.Server
 		}
 		req := runner.FromSaved(saved.Name, saved.ManualRequestState, spec, server, runner.Credentials(store, saved.CollectionID))
-		if req.Collection = collection; collection != nil {
-			req.Global = runner.GlobalOf(parsed.Spec, 0, runner.Credentials(store, ""))
-		}
-		if saved.CollectionID != heading {
-			heading = saved.CollectionID
+		req.Collection = collection
+		req.Global = runner.GlobalOf(parsed.Spec, collections[""], runner.Credentials(store, ""))
+		if collection.Name != "" && heading != collection.Name && len(collections) > 1 {
+			heading = collection.Name
 			fmt.Fprintf(stdout, "\n%s\n", request.Printable(req.Collection.Name))
 		}
 		result := runner.Run(ctx, client, env, req)
-		// As in the app: without an environment, changes stay within the
-		// collection.
-		target := vars
-		if c := req.Collection; c != nil && env.Name == "" {
-			if c.Variables == nil {
-				c.Variables = map[string]string{}
-			}
-			target = c.Variables
+		// As runner.StoreVariables does in the app, but only in memory.
+		c := req.Collection
+		if c.Variables == nil {
+			c.Variables = map[string]string{}
 		}
 		for key, value := range result.Set {
-			target[key] = value
+			if _, own := c.Variables[key]; own || (env.Name == "" && len(collections) > 1) {
+				c.Variables[key] = value
+			} else {
+				vars[key] = value
+			}
 		}
 		for _, key := range result.Unset {
-			delete(target, key)
+			delete(c.Variables, key)
+			delete(vars, key)
 		}
 		done++
 		if result.Failed() {

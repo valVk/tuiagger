@@ -128,11 +128,23 @@ func (s *Store) LoadSavedRequests() SavedRequestsStore {
 		path = s.legacySavedRequestsPath()
 	}
 	store := loadJSON(path, defaultSavedRequestsStore())
+	s.listSpecFile(&store)
 	// A request saved while another tuiagger deleted its collection.
 	for i := range store.Requests {
 		r := &store.Requests[i]
 		if r.CollectionID != "" && store.collection(r.CollectionID) == nil {
 			r.CollectionID, r.Tag = "", cmp.Or(r.Tag, "default")
+		}
+	}
+	// Names stored with their braces never matched anything.
+	for _, c := range store.Collections {
+		for key, value := range maps.Clone(c.Variables) {
+			if name := VariableName(key); name != key {
+				delete(c.Variables, key)
+				if _, ok := c.Variables[name]; !ok && name != "" {
+					c.Variables[name] = value
+				}
+			}
 		}
 	}
 	return store

@@ -56,17 +56,6 @@ func (m Model) enterInfo() Model {
 	return m
 }
 
-// enterMainAuth opens the info popup at the main spec's auth.
-func (m Model) enterMainAuth() Model {
-	if len(authSchemeNames(m.Spec)) == 0 {
-		m.Notice = m.mainTitle() + " declares no auth schemes; a saved request can have its own auth"
-		return m
-	}
-	m = m.enterInfo()
-	m.Info.Section = infoAuth
-	return m
-}
-
 // handleInfoKey is InfoPopup's own Update — the actual Mode-routed
 // component entry point; Servers/Auth/Environments underneath are nested
 // widgets with their own richer per-section signatures (see
@@ -195,9 +184,10 @@ func (m Model) renderInfoPopup(height, width int) string {
 		}
 		lines = append(lines, project+boldStyle.Render(strings.Join(titles, ", ")))
 	} else {
-		info := m.Spec.Spec.Info
-		lines = append(lines, project+boldStyle.Render(info.Title)+dimStyle.Render("  v"+info.Version+"  OpenAPI "+m.Spec.Spec.OpenAPI))
-		lines = append(lines, renderSpecInfo(m.Spec.Spec, inner)...)
+		spec := groups[0].Spec.Spec
+		info := spec.Info
+		lines = append(lines, project+boldStyle.Render(info.Title)+dimStyle.Render("  v"+info.Version+"  OpenAPI "+spec.OpenAPI))
+		lines = append(lines, renderSpecInfo(spec, inner)...)
 	}
 
 	activeStart := 0

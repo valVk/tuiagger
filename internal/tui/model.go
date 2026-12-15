@@ -6,6 +6,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -37,21 +38,18 @@ const (
 type Model struct {
 	Spec           *openapi.ParsedSpec
 	CollectionName string
-	SelectedServer int
 	// FreeScroll shows a form at RightScroll rather than at its selected row;
 	// see formScrollKey.
 	FreeScroll bool
 
-	AllTags            []string
-	EndpointsByTag     map[string][]openapi.ParsedEndpoint
 	SavedRequests      []storage.SavedRequest
 	SavedRequestsByTag map[listGroup][]storage.SavedRequest
 	CustomTags         []storage.CustomTag
 	ExpandedTags       map[listGroup]bool
 	Collections        []storage.Collection
 	Folders            map[string][]string // by collection id
-	// Specs are the collections' loaded specs, by collection id. Spec is
-	// the project's main one.
+	// Specs are the collections' loaded specs, by collection id. Spec is the
+	// one with the id "", or an empty one; requests that have no other use it.
 	Specs    map[string]collectionSpec
 	FlatList []FlatListItem
 
@@ -106,10 +104,7 @@ type Model struct {
 
 	// Source is the collection/path/URL the spec was loaded from, kept for
 	// Ctrl+R reload (re-runs openapi.ParseOpenAPISpec against it).
-	Source string
-	// Origin is where an imported collection's spec is updated from; Source
-	// is then its local copy.
-	Origin      string
+	Source      string
 	SpecLoading bool
 	SpecError   string
 
@@ -121,17 +116,41 @@ type Model struct {
 // divergence from TS's usePanelNavigation.ts, which starts with every tag
 // expanded (`useState(() => new Set(allTags))`) — a large spec otherwise
 // dumps every endpoint into view on first launch instead of just its tags.
+//
+// spec is nil if the project has none besides those in its store.
 func New(spec *openapi.ParsedSpec, collectionName string) Model {
-	endpointsByTag := openapi.GetEndpointsByTag(spec.Endpoints)
 	m := Model{
-		Spec:           spec,
 		CollectionName: collectionName,
-		AllTags:        spec.Tags,
-		EndpointsByTag: endpointsByTag,
-		ExpandedTags:   make(map[listGroup]bool, len(spec.Tags)),
+		ExpandedTags:   map[listGroup]bool{},
 		ActivePanel:    PanelLeft,
 		Accept:         map[string]string{},
 	}
+	if spec == nil {
+		m.Spec = openapi.Empty(collectionName)
+		return m
+	}
+	m = m.withSpec("", spec)
+	m.Collections = []storage.Collection{{Name: runner.SpecTitle(spec)}}
+	return m.relist()
+}
+
+// withSpec replaces the loaded spec of a collection.
+func (m Model) withSpec(id string, spec *openapi.ParsedSpec) Model {
+	m.Specs = maps.Clone(m.Specs)
+	if m.Specs == nil {
+		m.Specs = map[string]collectionSpec{}
+	}
+	m.Specs[id] = newCollectionSpec(id, spec, nil)
+	if id == "" {
+		m.Spec = spec
+	}
+	return m
+}
+
+// relist recomputes the left panel after a change of specs or requests.
+func (m Model) relist() Model {
+	m = m.loadSpecs()
+	m.Folders = computeFolders(m.Specs, m.CustomTags, m.SavedRequests)
 	return m.rebuildFlatList()
 }
 
@@ -148,8 +167,7 @@ func (m Model) WithServices(client request.HTTPClient, store *storage.Store) Mod
 }
 
 // refreshSavedRequests reloads saved requests/custom tags from disk and
-// recomputes AllTags/FlatList, matching useSavedRequests.ts's store-backed
-// getAllTags — called after any CRUD on saved requests or custom tags.
+// recomputes the left panel — called after any CRUD on saved requests or custom tags.
 // reportSave shows why something could not be stored.
 func (m Model) reportSave(err error) Model {
 	if err != nil {
@@ -167,17 +185,14 @@ func (m Model) refreshSavedRequests() Model {
 	m.SavedRequests = store.Requests
 	m.CustomTags = store.CustomTags
 	m.SavedRequestsByTag = groupByTag(store.Requests)
-	m.AllTags = computeAllTags(m.Spec.Tags, store.CustomTags, store.Requests)
-	m.Collections = store.Collections
-	m = m.loadSpecs()
-	m.Folders = computeFolders(m.Specs, store.CustomTags, store.Requests)
+	m.Collections = m.named(store.Collections)
 	selected := m.selectedItem()
 	if m.grouped() && !wasGrouped && selected != nil && (selected.Type == ItemEndpoint || selected.Type == ItemSavedRequest) {
-		// The main spec just got a row of its own; don't hide the selection.
+		// Its collection just got a row of its own; don't hide the selection.
 		m.ExpandedTags = maps.Clone(m.ExpandedTags)
 		m.ExpandedTags[listGroup{}] = true
 	}
-	m = m.rebuildFlatList()
+	m = m.relist()
 	m.LeftIndex = m.safeLeftIndex()
 	// Another tuiagger may have added or removed rows above.
 	if selected != nil {
@@ -186,6 +201,24 @@ func (m Model) refreshSavedRequests() Model {
 		}
 	}
 	return m
+}
+
+// named completes the stored collections with what is known of the opened
+// spec, the one with the id "".
+func (m Model) named(collections []storage.Collection) []storage.Collection {
+	if m.Specs[""].ParsedSpec == nil {
+		return collections
+	}
+	i := slices.IndexFunc(collections, func(c storage.Collection) bool { return c.ID == "" })
+	if i < 0 {
+		collections, i = slices.Insert(collections, 0, storage.Collection{}), 0
+	}
+	c := &collections[i]
+	c.Name = cmp.Or(c.Name, runner.SpecTitle(m.Spec))
+	if before := m.collection(""); m.CollectionName == "" && before != nil {
+		c.Server = before.Server // see selectServer
+	}
+	return collections
 }
 
 func groupByTag(reqs []storage.SavedRequest) map[listGroup][]storage.SavedRequest {
@@ -202,7 +235,7 @@ func groupByTag(reqs []storage.SavedRequest) map[listGroup][]storage.SavedReques
 func computeFolders(specs map[string]collectionSpec, customTags []storage.CustomTag, reqs []storage.SavedRequest) map[string][]string {
 	out := map[string][]string{}
 	add := func(collectionID, folder string) {
-		if collectionID != "" && folder != "" && !slices.Contains(out[collectionID], folder) {
+		if folder != "" && !slices.Contains(out[collectionID], folder) {
 			out[collectionID] = append(out[collectionID], folder)
 		}
 	}
@@ -216,33 +249,6 @@ func computeFolders(specs map[string]collectionSpec, customTags []storage.Custom
 	}
 	for _, r := range reqs {
 		add(r.CollectionID, r.Tag)
-	}
-	return out
-}
-
-// computeAllTags matches useSavedRequests.ts's getAllTags:
-// [...new Set([...specTags, ...customTagNames, ...requestTagNames])].
-func computeAllTags(specTags []string, customTags []storage.CustomTag, reqs []storage.SavedRequest) []string {
-	seen := make(map[string]bool)
-	var out []string
-	add := func(t string) {
-		if !seen[t] {
-			seen[t] = true
-			out = append(out, t)
-		}
-	}
-	for _, t := range specTags {
-		add(t)
-	}
-	for _, t := range customTags {
-		if t.CollectionID == "" {
-			add(t.Name)
-		}
-	}
-	for _, r := range reqs {
-		if r.CollectionID == "" {
-			add(r.Tag)
-		}
 	}
 	return out
 }
@@ -275,13 +281,6 @@ func (m Model) WithSource(source string) Model {
 	return m
 }
 
-// WithOrigin makes Ctrl+R fetch the spec from origin and update the local
-// copy at Source.
-func (m Model) WithOrigin(origin string) Model {
-	m.Origin = origin
-	return m
-}
-
 func (m Model) Init() tea.Cmd { return nil }
 
 // responseMsg carries a completed request's result back into Update — the
@@ -307,23 +306,10 @@ type reloadMsg struct {
 }
 
 func (m Model) reloadCmd() tea.Cmd {
-	source, origin := m.Source, m.Origin
-	if origin == "" {
-		return func() tea.Msg {
-			parsed, err := openapi.ParseOpenAPISpec(source)
-			return reloadMsg{spec: parsed, err: err}
-		}
-	}
+	source := m.Source
 	return func() tea.Msg {
-		data, err := openapi.Load(origin)
-		if err != nil {
-			return reloadMsg{err: err}
-		}
-		parsed, err := openapi.Parse(data, origin)
-		if err != nil {
-			return reloadMsg{err: err}
-		}
-		return reloadMsg{spec: parsed, err: storage.SaveSpec(source, data)}
+		parsed, err := openapi.ParseOpenAPISpec(source)
+		return reloadMsg{spec: parsed, err: err}
 	}
 }
 
@@ -367,22 +353,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) applyReload(msg reloadMsg) Model {
 	m.SpecLoading = false
-	if msg.err != nil && m.Origin != "" {
-		// The local copy still works.
-		m.Notice = "Not updated, using the saved copy: " + msg.err.Error()
-		return m
-	}
 	if msg.err != nil {
 		m.SpecError = msg.err.Error()
 		return m
 	}
 	m.SpecError = ""
-	m.Spec = msg.spec
-	m.AllTags = computeAllTags(msg.spec.Tags, m.CustomTags, m.SavedRequests)
-	m.EndpointsByTag = openapi.GetEndpointsByTag(msg.spec.Endpoints)
+	m = m.withSpec("", msg.spec)
 	// Preserve which tags were expanded across the reload, same as TS
 	// (usePanelNavigation's expandedTags is untouched by a spec refresh).
-	m = m.rebuildFlatList()
+	m = m.relist()
 	m.LeftIndex = m.safeLeftIndex()
 	m.Mode = ModeBrowse
 	if m.Loading {
@@ -390,9 +369,6 @@ func (m Model) applyReload(msg reloadMsg) Model {
 	}
 	m.Viewer = responseViewer{}
 	m.RightScroll = 0
-	if m.Origin != "" {
-		m.Notice = "Updated from " + m.Origin
-	}
 	return m
 }
 
@@ -533,8 +509,6 @@ func (m Model) rightPanelLineCount(rightWidth, inner int) int {
 		return len(m.renderSavedRequestLines(item.SavedRequest, inner))
 	case ItemCollection:
 		return len(m.renderCollectionLines(item.Collection, inner))
-	case ItemMain:
-		return len(m.renderMainLines(inner))
 	}
 	return 0
 }

@@ -74,7 +74,7 @@ func (m Model) submitCollectionPrompt() (tea.Model, tea.Cmd) {
 	case promptImport:
 		m.Mode = ModeBrowse
 		m.Notice = "Importing..."
-		return m, importCmd(m.Store, m.Origin, splitSources(value))
+		return m, importCmd(m.Store, splitSources(value))
 	case promptNewCollection:
 		created, err := m.Store.AddCollection(storage.Collection{Name: value})
 		if err != nil {
@@ -184,9 +184,8 @@ type collectionsImportedMsg struct {
 	err      error
 }
 
-// importCmd reads all specs before storing any. mainOrigin is where the
-// project's main spec is from.
-func importCmd(store *storage.Store, mainOrigin string, sources []string) tea.Cmd {
+// importCmd reads all specs before storing any.
+func importCmd(store *storage.Store, sources []string) tea.Cmd {
 	return func() tea.Msg {
 		type fetched struct {
 			source string
@@ -196,9 +195,6 @@ func importCmd(store *storage.Store, mainOrigin string, sources []string) tea.Cm
 		var specs []fetched
 		for _, source := range sources {
 			source, data, spec, err := runner.FetchSpec(source)
-			if err == nil && source == mainOrigin {
-				err = errors.New("this is the main spec already; Ctrl+r outside of collections updates it")
-			}
 			if err != nil {
 				return collectionsImportedMsg{err: fmt.Errorf("nothing changed: %w", err)}
 			}
@@ -219,9 +215,8 @@ func importCmd(store *storage.Store, mainOrigin string, sources []string) tea.Cm
 
 func (m Model) applyImport(msg collectionsImportedMsg) Model {
 	var summaries []string
-	m.Specs = maps.Clone(m.Specs)
 	for _, i := range msg.imported {
-		m.Specs[i.ID] = newCollectionSpec(i.ID, i.spec, nil)
+		m = m.withSpec(i.ID, i.spec)
 		verb := "Added "
 		if i.updated {
 			verb = "Updated "
@@ -280,22 +275,24 @@ func (m Model) loadSpecs() Model {
 }
 
 // specOf returns the spec and selected server that apply to a collection:
-// its own, or the main ones for a group without a spec and for id "".
+// its own, or those of the one with the id "" for a group without a spec.
 func (m Model) specOf(id string) (*openapi.ParsedSpec, int) {
 	if c := m.collection(id); c != nil && m.Specs[id].ParsedSpec != nil {
 		return m.Specs[id].ParsedSpec, c.Server
 	}
-	return m.Spec, m.SelectedServer
+	if c := m.collection(""); c != nil {
+		return m.Spec, c.Server
+	}
+	return m.Spec, 0
 }
 
 // variables are those that apply in a collection.
 func (m Model) variables(id string) map[string]string {
-	vars := map[string]string{}
+	var own map[string]string
 	if c := m.collection(id); c != nil {
-		maps.Copy(vars, c.Variables)
+		own = c.Variables
 	}
-	maps.Copy(vars, runner.ActiveEnvironment(m.Store).Vars)
-	return vars
+	return runner.MergeVariables(runner.ActiveEnvironment(m.Store).Vars, own)
 }
 
 // baseURL is where a collection's requests go.
@@ -305,13 +302,12 @@ func (m Model) baseURL(id string) string {
 }
 
 func (m Model) cycleCollectionServer(c *storage.Collection) Model {
-	own := m.Specs[c.ID].ParsedSpec
-	if own == nil || len(own.Spec.Servers) < 2 {
+	own := m.Specs[c.ID]
+	if own.ParsedSpec == nil || len(own.Spec.Servers) < 2 {
 		m.Notice = c.Name + " has no other servers"
 		return m
 	}
-	err := m.Store.UpdateCollection(c.ID, func(c *storage.Collection) { c.Server = (c.Server + 1) % len(own.Spec.Servers) })
-	return m.refreshSavedRequests().reportSave(err)
+	return m.selectServer(serverRow{ID: c.ID, Index: (c.Server + 1) % len(own.Spec.Servers)})
 }
 
 // collectionAuthState edits the auth of the collection ID.
@@ -323,10 +319,7 @@ type collectionAuthState struct {
 func (m Model) enterCollectionAuth(c *storage.Collection) Model {
 	form := newAuthForm(c.Auth, m.schemesFor(c.ID))
 	form.Title = "AUTH OF " + ansi.Truncate(c.Name, 40, "..")
-	form.Hint = "inherit: use the main spec's auth (i, then Tab)"
-	if c.Spec != "" {
-		form.Hint = "inherit: use what its spec asks for (i, then Tab)"
-	}
+	form.Hint = "inherit: use what its spec asks for (i, then Tab)"
 	m.CollectionAuth = collectionAuthState{c.ID, form}
 	return m
 }
@@ -366,7 +359,7 @@ type variablesEditedMsg struct {
 	err  error
 }
 
-const variablesHeader = "# Variables of this collection, one key=value per line.\n# The active environment wins over them.\n"
+const variablesHeader = "# Variables of this collection, one name=value per line. See VARIABLES.md.\n"
 
 func editVariablesCmd(c *storage.Collection) tea.Cmd {
 	id := c.ID
@@ -398,7 +391,7 @@ func parseVariables(text string) (map[string]string, error) {
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		key, value = storage.VariableName(key), strings.TrimSpace(value)
 		if !ok || key == "" {
 			return nil, fmt.Errorf("not saved: %q is not key=value", ansi.Truncate(line, 30, ".."))
 		}
@@ -451,7 +444,11 @@ func (m Model) handleDeleteConfirmKey(key string) Model {
 		var err error
 		switch item.Type {
 		case ItemCollection:
-			err = m.Store.DeleteCollection(item.CollectionID)
+			if err = m.Store.DeleteCollection(item.CollectionID); err == nil && item.CollectionID == "" {
+				m.Specs = maps.Clone(m.Specs)
+				delete(m.Specs, "")
+				m.Spec, m.Source = openapi.Empty(m.CollectionName), ""
+			}
 		case ItemSavedRequest:
 			_, err = m.Store.DeleteSavedRequest(item.SavedRequest.ID)
 		default:
@@ -505,6 +502,8 @@ func (m Model) savedIn(id string) int {
 	return n
 }
 
+// collection returns a collection, or nil. The one with the id "" is the
+// spec that was opened.
 func (m Model) collection(id string) *storage.Collection {
 	i := slices.IndexFunc(m.Collections, func(c storage.Collection) bool { return c.ID == id })
 	if i < 0 {
@@ -566,10 +565,14 @@ func (m Model) renderCollectionLines(c *storage.Collection, width int) []string 
 	}
 	if len(c.Variables) > 0 {
 		lines = append(lines, "", boldStyle.Render("VARIABLES"))
+		env := runner.ActiveEnvironment(m.Store)
 		for _, key := range slices.Sorted(maps.Keys(c.Variables)) {
 			line := request.Printable(key)
 			if c.Variables[key] == "" {
 				line += dimStyle.Render("  (empty)")
+			}
+			if _, ok := env.Vars[key]; ok {
+				line += dimStyle.Render("  (instead of the one in " + env.Name + ")")
 			}
 			lines = append(lines, line)
 		}
@@ -579,36 +582,6 @@ func (m Model) renderCollectionLines(c *storage.Collection, width int) []string 
 		for _, problem := range own.Problems {
 			wrapped(yellowStyle.Render(request.Printable(problem)))
 		}
-	}
-	return lines
-}
-
-// renderMainLines is the same for the main spec.
-func (m Model) renderMainLines(width int) []string {
-	info := m.Spec.Spec.Info
-	banner := dimStyle.Render("[ ") + cyanStyle.Render("Auth (a)") + dimStyle.Render(" ][ ") + cyanStyle.Render("New request (m)") + dimStyle.Render(" ]")
-	lines := []string{
-		yellowStyle.Render("MAIN SPEC ") + boldStyle.Render(ansi.Truncate(m.mainTitle(), max(width-10, 4), "..")),
-		dimStyle.Render(strings.Repeat("─", width)),
-		lipgloss.NewStyle().Width(width).Align(lipgloss.Right).Render(banner),
-		dimStyle.Render(request.Printable("v" + info.Version + "  OpenAPI " + m.Spec.Spec.OpenAPI)),
-	}
-	lines = append(append(lines, renderSpecInfo(m.Spec.Spec, width)...), "")
-	wrapped := func(text string) {
-		lines = append(lines, strings.Split(ansi.Wrap(text, width, ""), "\n")...)
-	}
-	server := dimStyle.Render("server: ") + m.baseURL("")
-	if len(m.Spec.Spec.Servers) > 1 {
-		server += dimStyle.Render("  (s: next)")
-	}
-	lines = append(lines, server)
-	schemes := m.describeSchemes("")
-	if schemes == "" {
-		schemes = "the spec asks for none"
-	}
-	wrapped(dimStyle.Render("auth: ") + schemes)
-	if m.Origin != "" {
-		wrapped(dimStyle.Render("imported from: ") + request.Printable(m.Origin) + dimStyle.Render("  (Ctrl+r: update)"))
 	}
 	return lines
 }

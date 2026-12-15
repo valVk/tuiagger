@@ -22,7 +22,8 @@ import (
 // specModel builds a sized model with a store from inline YAML.
 func specModel(t *testing.T, client request.HTTPClient, text string) Model {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "spec.yaml")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "spec.yaml")
 	if err := os.WriteFile(path, []byte("openapi: 3.0.3\ninfo: {title: T, version: '1'}\n"+text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +31,7 @@ func specModel(t *testing.T, client request.HTTPClient, text string) Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := storage.NewStore(t.TempDir(), t.TempDir())
+	store, err := storage.NewStore(dir, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,9 +239,8 @@ func TestSaveResponseWritesRawBytes(t *testing.T) {
 func TestWebhooksAreNotExecutable(t *testing.T) {
 	m := specModel(t, nil, "paths: {}\n")
 	m.Spec.Endpoints = []openapi.ParsedEndpoint{{Path: "evt", Method: "post", Operation: &openapi.Operation{}, Tags: []string{"webhooks"}, Webhook: true}}
-	m.AllTags = []string{"webhooks"}
-	m.EndpointsByTag = openapi.GetEndpointsByTag(m.Spec.Endpoints)
-	m = step(m.rebuildFlatList(), "enter", "j", "t")
+	m.Spec.Tags = []string{"webhooks"}
+	m = step(m.withSpec("", m.Spec).relist(), "enter", "j", "t")
 	if m.Mode != ModeBrowse || m.Notice == "" {
 		t.Errorf("expected a notice instead of try-it-out, mode %v notice %q", m.Mode, m.Notice)
 	}

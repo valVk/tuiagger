@@ -66,13 +66,13 @@ func step(m Model, keys ...string) Model {
 // comment.
 func TestNewCollapsesAllTagsInitially(t *testing.T) {
 	m := New(loadTestSpec(t), "")
-	for _, tag := range m.AllTags {
+	for _, tag := range m.Folders[""] {
 		if m.ExpandedTags[listGroup{Tag: tag}] {
 			t.Errorf("expected tag %q to start collapsed", tag)
 		}
 	}
 	// With everything collapsed, the flat list must contain only tag rows.
-	if len(m.FlatList) != len(m.AllTags) {
+	if len(m.FlatList) != len(m.Folders[""]) {
 		t.Errorf("expected flat list to include only tag rows, got %d items", len(m.FlatList))
 	}
 }
@@ -137,15 +137,15 @@ func TestToggleTagCollapsesAndExpands(t *testing.T) {
 func TestCollapseAllAndExpandAll(t *testing.T) {
 	m := New(loadTestSpec(t), "")
 	m = step(m, "c")
-	if len(m.FlatList) != len(m.AllTags) {
-		t.Errorf("expected only tag rows after collapse-all, got %d want %d", len(m.FlatList), len(m.AllTags))
+	if len(m.FlatList) != len(m.Folders[""]) {
+		t.Errorf("expected only tag rows after collapse-all, got %d want %d", len(m.FlatList), len(m.Folders[""]))
 	}
 	if m.LeftIndex != 0 {
 		t.Errorf("expected left index reset to 0 after collapse-all")
 	}
 
 	m = step(m, "x")
-	if len(m.FlatList) != len(m.AllTags)+len(m.Spec.Endpoints) {
+	if len(m.FlatList) != len(m.Folders[""])+len(m.Spec.Endpoints) {
 		t.Errorf("expected all endpoints back after expand-all, got %d", len(m.FlatList))
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -333,8 +332,15 @@ func TestReloadFromOrigin(t *testing.T) {
 		io.WriteString(w, spec)
 	}))
 	defer srv.Close()
-	local := filepath.Join(t.TempDir(), "openapi.yaml")
-	m := specModel(t, nil, twoEndpoints).WithSource(local).WithOrigin(srv.URL + "/openapi.yaml")
+	t.Setenv("HOME", t.TempDir())
+	project, err := storage.CreateCollection("P", []byte("openapi: 3.0.3\ninfo: {title: T, version: '1'}\n"+twoEndpoints), srv.URL+"/openapi.yaml", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := project.Source
+	m := specModel(t, nil, twoEndpoints).WithSource(local)
+	store, _ := storage.NewStore(project.Path, project.Path)
+	m = m.WithServices(nil, store)
 	m = press(m, tea.KeyMsg{Type: tea.KeyCtrlR})
 	if m.Spec.Spec.Info.Title != "New" || m.Spec.Spec.Servers[0].URL != srv.URL+"/" {
 		t.Errorf("got %+v %+v", m.Spec.Spec.Info, m.Spec.Spec.Servers)
@@ -344,7 +350,7 @@ func TestReloadFromOrigin(t *testing.T) {
 	}
 	status = 500
 	m = press(m, tea.KeyMsg{Type: tea.KeyCtrlR})
-	if m.SpecError != "" || m.Spec.Spec.Info.Title != "New" || !strings.Contains(m.Notice, "saved copy") {
+	if m.SpecError != "" || m.Spec.Spec.Info.Title != "New" || !strings.Contains(m.Notice, "nothing changed") {
 		t.Errorf("an unreachable origin must not take the collection away: %q %q", m.SpecError, m.Notice)
 	}
 	status, spec = 200, "<html>Sign in</html>"

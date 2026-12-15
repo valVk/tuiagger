@@ -37,8 +37,7 @@ type ManualRequestState struct {
 	Extras
 }
 
-// Collection is an API spec added to a project next to its main one, with
-// its own authentication, variables and saved requests. Without a spec it is
+// Collection is an API spec in a project, with its own authentication, variables and saved requests. Without a spec it is
 // just a group of saved requests. Folders are the spec's tags and custom
 // ones; requests outside of any have the tag "".
 type Collection struct {
@@ -50,9 +49,9 @@ type Collection struct {
 	Source string `json:"source,omitempty"`
 	// Server is the index of the selected server.
 	Server int `json:"server,omitempty"`
-	// Auth is nil to use the project's global credentials.
+	// Auth is nil to use what the spec asks for.
 	Auth *RequestAuth `json:"auth,omitempty"`
-	// Variables apply unless the active environment has the same ones.
+	// Variables win over those of the active environment.
 	Variables map[string]string `json:"variables,omitempty"`
 }
 

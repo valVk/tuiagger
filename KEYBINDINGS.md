@@ -59,14 +59,14 @@ With a collection selected in the left panel:
 | Key | Action |
 |-----|--------|
 | `a` | Edit its auth |
-| `V` | Edit its variables in `$EDITOR`, one `key=value` per line |
+| `V` | Edit its variables in `$EDITOR`, one `key=value` per line; they win over those of the active environment. See [VARIABLES.md](VARIABLES.md) |
 | `s` | Next server of its spec |
 | `m` | New request in it |
 | `Ctrl+r` | Update its spec from where it was imported |
 | `R` | Rename it (also its folders) |
 | `D` | Delete it with its spec and requests (asks first); also its folders |
 
-In a project with collections, the main spec is a collapsible row too. On it, `a` opens its auth in the info panel, `s` selects the next server, `m` creates a request and `Ctrl+r` updates the spec; it can't be renamed or deleted.
+A project with a single spec lists its tags directly, without a row for the collection; its servers and credentials are in the info panel (`i`).
 
 ## Right panel
 

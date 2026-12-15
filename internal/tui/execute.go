@@ -23,7 +23,7 @@ func (m Model) start(owner string, req runner.Request, before func() error) (Mod
 	m.cancelRequest = cancel
 	m.requestSeq++
 	seq, client, store := m.requestSeq, m.HTTPClient, m.Store
-	global := runner.GlobalOf(m.Spec.Spec, m.SelectedServer, nil)
+	global := runner.GlobalOf(m.Spec.Spec, m.collection(""), nil)
 	return m, func() tea.Msg {
 		defer cancel()
 		var saveErr error
