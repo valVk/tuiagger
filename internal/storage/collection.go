@@ -20,7 +20,9 @@ var internalFiles = map[string]bool{
 }
 
 type CollectionConfig struct {
-	Name   string
+	Name string
+	// Source is "" if the project has no spec in its directory itself, as
+	// after deleting the first one.
 	Source string
 	Path   string
 	// Origin is the URL or file an imported collection's spec came from.
@@ -70,14 +72,16 @@ func ResolveCollection(nameOrPath string) (*CollectionConfig, error) {
 		return nil, nil
 	}
 
-	specFile := findSpecFile(collectionDir)
-	if specFile == "" {
+	source := findSpecFile(collectionDir)
+	if source != "" {
+		source = filepath.Join(collectionDir, source)
+	} else if _, err := os.Stat(filepath.Join(collectionDir, savedRequestsFile)); err != nil {
 		return nil, nil
 	}
 
 	return &CollectionConfig{
 		Name:   nameOrPath,
-		Source: filepath.Join(collectionDir, specFile),
+		Source: source,
 		Path:   collectionDir,
 		Origin: loadJSON(filepath.Join(collectionDir, collectionFile), collectionInfo{}).Source,
 	}, nil

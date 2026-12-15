@@ -5,6 +5,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,7 +43,7 @@ func ActiveEnvironment(store *storage.Store) Environment {
 }
 
 // Credentials loads the stored credentials for the security schemes of a
-// collection's spec, or of the main one if collectionID is "".
+// collection's spec, or of the first one if collectionID is "".
 func Credentials(store *storage.Store, collectionID string) map[string]string {
 	if store == nil {
 		return nil
@@ -88,8 +89,8 @@ type Request struct {
 	// runs the request looks it up, like Credentials; nil means it has none.
 	CollectionID string
 	Collection   *storage.Collection
-	// Global is the project's main API. Requests in a collection share its
-	// credentials, as long as they go to its server.
+	// Global is the project's first API. Requests in other collections share
+	// its credentials, as long as they go to its server.
 	Global Global
 
 	// Public marks an operation documented to need no credentials.
@@ -98,19 +99,23 @@ type Request struct {
 	storage.Extras
 }
 
-// Global is the part of the project's main API that collections share.
+// Global is the part of the project's first API that others share.
 type Global struct {
 	Schemes     map[string]openapi.SecurityScheme
 	Credentials map[string]string
 	Servers     []openapi.Server
 	Server      int
-	// baseURL is Servers resolved without the collection's variables.
+	Variables   map[string]string
+	// baseURL is Servers resolved without the request's collection's variables.
 	baseURL string
 }
 
-// GlobalOf describes the main API with the selected server.
-func GlobalOf(spec *openapi.Spec, server int, credentials map[string]string) Global {
-	g := Global{Servers: spec.Servers, Server: server, Credentials: credentials}
+// GlobalOf describes the project's first API, whose settings are in first.
+func GlobalOf(spec *openapi.Spec, first *storage.Collection, credentials map[string]string) Global {
+	g := Global{Servers: spec.Servers, Credentials: credentials}
+	if first != nil {
+		g.Server, g.Variables = first.Server, first.Variables
+	}
 	if spec.Components != nil {
 		g.Schemes = spec.Components.SecuritySchemes
 	}
@@ -224,19 +229,50 @@ func (r Result) ApplyEnvironment(store *storage.Store) error {
 	return StoreVariables(store, r.EnvName, r.CollectionID, r.Set, r.Unset)
 }
 
-// StoreVariables changes the environment called envName or, if that is
-// empty, the collection.
+// MergeVariables returns the variables that apply in a collection: its own
+// win over the environment's, which are shared by all.
+func MergeVariables(env, own map[string]string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, env)
+	maps.Copy(out, own)
+	return out
+}
+
+// StoreVariables stores variables where they take effect: in the collection
+// if it has them already, else in the environment called envName or, if that
+// is empty, in the collection. Removed ones are removed from both.
 func StoreVariables(store *storage.Store, envName, collectionID string, set map[string]string, unset []string) error {
+	var own map[string]string
+	isCollection := false
+	if c := store.Collection(collectionID); c != nil {
+		own = c.Variables
+		// A spec on its own isn't shown as a collection.
+		isCollection = collectionID != "" || len(store.LoadSavedRequests().Collections) > 1
+	}
+	inCollection, inEnvironment := map[string]string{}, map[string]string{}
+	for key, value := range set {
+		_, has := own[key]
+		if has || (envName == "" && isCollection) {
+			inCollection[key] = value
+		} else {
+			inEnvironment[key] = value
+		}
+	}
+	isOwn := func(key string) bool { _, ok := own[key]; return ok }
+	if len(inCollection) > 0 || slices.ContainsFunc(unset, isOwn) {
+		if err := store.UpdateCollectionVariables(collectionID, inCollection, unset); err != nil {
+			return err
+		}
+	}
+	if len(inEnvironment) == 0 && (len(unset) == 0 || envName == "") {
+		return nil
+	}
 	err := storage.ErrNotFound
-	switch {
-	case store == nil:
-	case envName != "":
-		err = store.UpdateEnvironment(envName, set, unset)
-	case collectionID != "":
-		err = store.UpdateCollectionVariables(collectionID, set, unset)
+	if store != nil && envName != "" {
+		err = store.UpdateEnvironment(envName, inEnvironment, unset)
 	}
 	if errors.Is(err, storage.ErrNotFound) {
-		return fmt.Errorf("no active environment to store %s in", strings.Join(slices.Sorted(maps.Keys(set)), ", "))
+		return fmt.Errorf("no active environment to store %s in", strings.Join(slices.Sorted(maps.Keys(inEnvironment)), ", "))
 	}
 	return err
 }
@@ -244,14 +280,13 @@ func StoreVariables(store *storage.Store, envName, collectionID string, set map[
 // Run executes req. Failures are part of the result.
 func Run(ctx context.Context, client request.HTTPClient, env Environment, req Request) Result {
 	result := Result{Name: req.Name, EnvName: env.Name}
-	values := map[string]string{}
+	var own map[string]string
 	if req.Collection != nil {
 		result.CollectionID = req.Collection.ID
-		maps.Copy(values, req.Collection.Variables)
+		own = req.Collection.Variables
 	}
-	maps.Copy(values, env.Vars)
-	vars := newVariables(values)
-	req.Global.baseURL = ResolveBaseURL(req.Global.Servers, req.Global.Server, env.Vars)
+	vars := newVariables(MergeVariables(env.Vars, own))
+	req.Global.baseURL = ResolveBaseURL(req.Global.Servers, req.Global.Server, MergeVariables(env.Vars, req.Global.Variables))
 	result.History = storage.HistoryEntry{ManualRequestState: req.asManual()}
 
 	result.Response, result.Curl = result.send(ctx, client, env, req, vars)
@@ -359,8 +394,11 @@ func (r *Result) build(req Request, envVars map[string]string) (request.Spec, []
 	collector := req.collector(envVars)
 	path := collector.ApplyPathParams(req.Path)
 	base := ResolveBaseURL(req.Servers, req.Server, envVars)
+	if err := request.CheckFake(base + path); err != nil {
+		return request.Spec{}, nil, err
+	}
 	if missing := unresolvedRe.FindStringSubmatch(base + path); missing != nil {
-		return request.Spec{}, nil, fmt.Errorf("variable %q in the URL is not set in the active environment", missing[1])
+		return request.Spec{}, nil, fmt.Errorf("variable %q in the URL is set neither in the collection nor in the active environment", missing[1])
 	}
 	// WireEncode comes after interpolation: before it the body is still the
 	// text the user edits, in which {{references}} are recognizable.
@@ -380,6 +418,17 @@ func (r *Result) build(req Request, envVars map[string]string) (request.Spec, []
 		ContentType:  req.ContentType,
 		Accept:       req.Accept,
 		Problems:     collector.Problems(),
+	}
+
+	// Nobody wants to send these as text.
+	err = request.CheckFake(body)
+	for _, params := range [][]storage.KeyValuePair{spec.QueryParams, spec.HeaderParams, spec.CookieParams} {
+		for _, p := range params {
+			err = cmp.Or(err, request.CheckFake(p.Value))
+		}
+	}
+	if err != nil {
+		return request.Spec{}, nil, err
 	}
 
 	auth := req.Auth
@@ -430,13 +479,14 @@ func (req *Request) resolveSchemes(spec *request.Spec, chosen bool, envVars map[
 			withheld[name] = host
 		}
 	}
-	own := req.Collection == nil || req.Collection.Spec != ""
+	first := req.Collection == nil || req.Collection.ID == ""
+	own := first || req.Collection.Spec != ""
 	if own {
 		for name, scheme := range req.Schemes {
 			add(name, scheme, req.Credentials[name], spec.BaseURL, chosen)
 		}
 	}
-	if req.Collection == nil {
+	if first {
 		return withheld
 	}
 	for name, scheme := range req.Global.Schemes {
@@ -445,7 +495,7 @@ func (req *Request) resolveSchemes(spec *request.Spec, chosen bool, envVars map[
 		case !ok:
 			add(name, scheme, req.Global.Credentials[name], req.Global.baseURL, chosen)
 		// The collection's own scheme of that name is what was meant, so this
-		// is no choice to send the main API's credential elsewhere.
+		// is no choice to send the first API's credential elsewhere.
 		case req.Credentials[name] == "" && SameScheme(declared, scheme):
 			add(name, scheme, req.Global.Credentials[name], req.Global.baseURL, false)
 		}

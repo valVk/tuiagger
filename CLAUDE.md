@@ -17,7 +17,7 @@ Tuiagger is a CLI application that renders OpenAPI specifications in an interact
 - **pb33f/libopenapi** - Parse OpenAPI specs (3.0.x, 3.1.x, 3.2.x); Swagger 2.0 is converted to 3.0 first
 
 ### Test Data Generation
-- **gofakeit** - Realistic test data via `{{faker.*.*()}}` interpolation
+- **gofakeit** - Realistic test data via `{{fake.*}}` interpolation
 
 ### Scripting
 - **dop251/goja** - Pure-Go JavaScript engine for pre-request / post-response scripts
@@ -107,7 +107,7 @@ tuiagger/
 │   │   ├── curlparse.go               # Curl command -> request
 │   │   ├── bodyvars.go                # {{env}} in bodies, without letting values add fields or files
 │   │   ├── executor.go                # HTTP request execution
-│   │   ├── faker.go                   # {{faker.*}} interpolation
+│   │   ├── fake.go                    # {{fake.name(args)}} via the gofakeit lookup
 │   │   ├── interpolate.go             # {{env}} variable interpolation
 │   │   ├── urlbuilder.go              # URL construction with params
 │   │   └── client.go                  # HTTPClient interface, client from settings (proxy, TLS, timeout)
@@ -121,6 +121,7 @@ tuiagger/
 │   └── smoke_test.py                  # Unattended pty-driven smoke test (task smoke-auto)
 ├── go.mod
 ├── KEYBINDINGS.md                     # Every keyboard shortcut, for users
+├── VARIABLES.md                       # Variables, interpolation and random data, for users
 └── CLAUDE.md
 ```
 
@@ -334,13 +335,13 @@ Save Dialog (s):
 - Both belong to the endpoint's override or the saved request; results show under TESTS and CONSOLE
 
 ### Collections in a project
-- One project (`~/.tuiagger/<name>`) holds a main spec plus any number of collections (`storage.Collection`, in `saved-requests.json`). Each has its own OpenAPI spec (`specs/<id>.spec`; none for one created with `N`), auth, variables, selected server and saved requests
-- If there are collections, the main spec is a collapsible row as well (`ItemMain`, group `listGroup{}`); without any, its tags are at the top level (`Model.grouped`)
-- `CollectionID` on `ParsedEndpoint`, `ManualRequestState` and `CustomTag` links them to a collection, "" is the main spec. Overrides of a collection's endpoints are keyed by `storage.CollectionPath`
+- One project (`~/.tuiagger/<name>`) is an array of collections (`storage.Collection`, in `saved-requests.json`). Each has its own OpenAPI spec (none for one created with `N`), auth, variables, selected server and saved requests. Don't treat any of them as the "main" one in the UI
+- The spec in the project's directory itself (the first import, or one copied there by hand) is the collection with the id ""; `Store.listSpecFile` adds it to the array on load. Specs of the others are `specs/<id>.spec`. It can be deleted like any other, then `CollectionConfig.Source` is "" and `Model.Spec` is empty. While it is the only collection, its tags are at the top level (`Model.grouped`)
+- `CollectionID` on `ParsedEndpoint`, `ManualRequestState` and `CustomTag` links them to a collection. Overrides of a collection's endpoints are keyed by `storage.CollectionPath`
 - Auth order: the request's own, its collection's (`a`), then the schemes its spec asks for, with the credentials from the info panel. `none` ends the search. Operations with `security: []` don't get the collection's auth. A collection's auth is never copied into requests or history
-- Every spec has its own credentials, in `auth.json` under `storage.CollectionPath(id, scheme)`. A missing one is replaced by the main spec's for the same scheme, but only if the request goes to the main spec's selected server, resolved without collection variables (`Request.resolveSchemes`; `Model.credentialNote` describes the same choice)
+- Every spec has its own credentials, in `auth.json` under `storage.CollectionPath(id, scheme)`. A missing one is replaced by that of the collection "" for the same scheme, but only if the request goes to that one's selected server, resolved with its own variables (`Request.resolveSchemes`; `Model.credentialNote` describes the same choice)
 - The info panel's SERVERS, AUTH and SPEC PROBLEMS list all specs (`specgroups.go`); environments and settings belong to the project
-- Variables: the active environment wins over the collection's. Captures and scripts write to the active environment, or to the collection if none is active (`runner.StoreVariables`)
+- Variables: the collection's win over the active environment's (`runner.MergeVariables`). Captures and scripts write where it takes effect: to the collection if it has the variable already, else to the active environment, else to the collection (`runner.StoreVariables`)
 - Importing the same source again replaces the spec and nothing else
 - All stored formats are our own; there is no compatibility with other tools to keep
 
@@ -351,8 +352,10 @@ Save Dialog (s):
 - Per collection, in the info panel: timeout, redirects, proxy, TLS verification, CA certificate, client certificate
 - Invalid settings make requests fail instead of falling back to defaults (`request.ClientFor`)
 
-### Faker Interpolation
-- Use `{{faker.internet.email()}}`, `{{faker.person.fullName()}}`, etc. in any field
+### Random Data
+- `{{fake.email}}`, `{{fake.number(1,10)}}`: any gofakeit function by its lookup name, except those in `notFake` (`request/fake.go`). Filled in together with variables, so it works in their values too. A wrong call fails the request (`CheckFake`)
+- gofakeit's own templates aren't used: they fail on any unknown `{{name}}`, and a spec could bring loops
+- A variable's value refers to another one as `{{name}}`; without braces it is text. `VARIABLES.md` is the user documentation, its claims and examples are tested in `variables_doc_test.go`
 - Body scaffolding auto-generates realistic values from the response schema
 
 ### External Editor
@@ -451,7 +454,7 @@ https://petstore3.swagger.io/api/v3/openapi.json
 - Manual request builder with save/edit/delete
 - Environments with variable interpolation
 - Auth (Bearer, Basic, API key, OAuth2 / OpenID Connect)
-- Faker interpolation in parameter values and bodies
+- Random data in parameter values and bodies
 - Body scaffolding from schema
 - External editor (`$EDITOR`) for request bodies
 - Local persistence per collection

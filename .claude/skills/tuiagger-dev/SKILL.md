@@ -207,4 +207,4 @@ since it's gitignored; do still stage `go.mod`/`go.sum`.
   custom, built on the primitives (`bubbles/textarea` itself has no
   highlighting hook — see jsoncolor.go's doc comment).
 - `atotto/clipboard` — yank target for response body / curl.
-- `brianvoe/gofakeit` — `{{faker.*}}` interpolation.
+- `brianvoe/gofakeit` — `{{fake.*}}` interpolation.

@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"slices"
+
 	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/storage"
 )
@@ -12,12 +14,10 @@ const (
 	ItemEndpoint
 	ItemSavedRequest
 	ItemCollection
-	// ItemMain is the main spec, listed like a collection next to others.
-	ItemMain
 )
 
 // listGroup is an expandable row: a tag, a collection (Tag is ""), or a
-// collection's folder. The zero value is the main spec.
+// collection's folder.
 type listGroup struct{ CollectionID, Tag string }
 
 // FlatListItem is one row of the left panel's flattened tag/endpoint/saved-
@@ -35,17 +35,16 @@ type FlatListItem struct {
 
 func (i FlatListItem) group() listGroup { return listGroup{i.CollectionID, i.TagName} }
 
-// listContent is what the left panel lists: the spec's and custom tags,
-// then the collections.
+// listContent is what the left panel lists: collections and their folders,
+// which are the spec's and custom tags.
 type listContent struct {
-	// Main is the title of the row the tags are in, or "" if they are at the
-	// top level because there are no collections.
-	Main        string
-	Tags        []string
 	Endpoints   map[listGroup][]openapi.ParsedEndpoint
 	Saved       map[listGroup][]storage.SavedRequest
 	Collections []storage.Collection
 	Folders     map[string][]string // by collection id
+	// Flat lists the folders of the collection "" at the top level, because
+	// there are no others.
+	Flat bool
 }
 
 // rows flattens the content, leaving out what is inside collapsed groups.
@@ -70,24 +69,25 @@ func (c listContent) rows(expanded map[listGroup]bool) []FlatListItem {
 		}
 		addSaved(group)
 	}
-	if c.Main != "" {
-		items = append(items, FlatListItem{Type: ItemMain, ID: mainItemID})
-	}
-	if c.Main == "" || expanded[listGroup{}] {
-		for _, tag := range c.Tags {
-			addTag("tag-"+tag, listGroup{Tag: tag})
-		}
-	}
-	for _, collection := range c.Collections {
-		id := collection.ID
-		items = append(items, FlatListItem{Type: ItemCollection, ID: collectionItemID(id), CollectionID: id, Collection: &collection})
-		if !expanded[listGroup{CollectionID: id}] {
-			continue
-		}
+	addContent := func(id string) {
 		for _, folder := range c.Folders[id] {
 			addTag("folder-"+id+"-"+folder, listGroup{id, folder})
 		}
 		addSaved(listGroup{CollectionID: id})
+	}
+	if c.Flat {
+		addContent("")
+		return items
+	}
+	if !slices.ContainsFunc(c.Collections, func(c storage.Collection) bool { return c.ID == "" }) {
+		addContent("") // requests that lost their collection
+	}
+	for _, collection := range c.Collections {
+		id := collection.ID
+		items = append(items, FlatListItem{Type: ItemCollection, ID: collectionItemID(id), CollectionID: id, Collection: &collection})
+		if expanded[listGroup{CollectionID: id}] {
+			addContent(id)
+		}
 	}
 	return items
 }
@@ -95,7 +95,7 @@ func (c listContent) rows(expanded map[listGroup]bool) []FlatListItem {
 // matching keeps what matches every term, with all groups that contain a
 // match, which are returned as expanded.
 func (c listContent) matching(terms []string) (listContent, map[listGroup]bool) {
-	out := listContent{Endpoints: map[listGroup][]openapi.ParsedEndpoint{}, Saved: map[listGroup][]storage.SavedRequest{}, Folders: map[string][]string{}}
+	out := listContent{Endpoints: map[listGroup][]openapi.ParsedEndpoint{}, Saved: map[listGroup][]storage.SavedRequest{}, Folders: map[string][]string{}, Flat: c.Flat}
 	expanded := map[listGroup]bool{}
 	filter := func(group listGroup, collection string) bool {
 		for _, ep := range c.Endpoints[group] {
@@ -112,20 +112,15 @@ func (c listContent) matching(terms []string) (listContent, map[listGroup]bool) 
 		}
 		return expanded[group]
 	}
-	for _, tag := range c.Tags {
-		if filter(listGroup{Tag: tag}, c.Main) {
-			out.Tags = append(out.Tags, tag)
-		}
-	}
-	if len(out.Tags) > 0 || matchesAll(terms, c.Main) {
-		out.Main = c.Main
-		expanded[listGroup{}] = true
-	}
 	for _, collection := range c.Collections {
 		own := listGroup{CollectionID: collection.ID}
-		found := filter(own, collection.Name) || matchesAll(terms, collection.Name)
+		name := collection.Name
+		if c.Flat {
+			name = "" // it isn't shown
+		}
+		found := filter(own, name) || matchesAll(terms, name)
 		for _, folder := range c.Folders[collection.ID] {
-			if filter(listGroup{collection.ID, folder}, collection.Name) {
+			if filter(listGroup{collection.ID, folder}, name) {
 				out.Folders[collection.ID] = append(out.Folders[collection.ID], folder)
 				found = true
 			}
@@ -137,8 +132,6 @@ func (c listContent) matching(terms []string) (listContent, map[listGroup]bool) 
 	}
 	return out, expanded
 }
-
-const mainItemID = "main"
 
 func collectionItemID(id string) string { return "collection-" + id }
 

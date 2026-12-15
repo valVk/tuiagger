@@ -84,13 +84,13 @@ func TestImportCollection(t *testing.T) {
 		t.Errorf("spec %q", data)
 	}
 	if found := findSpecFile(dir); found != "" {
-		t.Errorf("%s would be taken for the main spec", found)
+		t.Errorf("%s would be taken for the project's own spec", found)
 	}
 	if path := s.CollectionSpecPath(Collection{Spec: "../../secret"}); path != "" {
 		t.Errorf("a path outside of the project: %s", path)
 	}
 
-	// The same endpoint in two collections and the main spec.
+	// The same endpoint in two collections and the first spec.
 	for _, id := range []string{"", a.ID, b.ID} {
 		s.SaveEndpointOverride("get", CollectionPath(id, "/x"), EndpointOverride{Body: id})
 	}

@@ -11,7 +11,7 @@ import (
 
 // specGroup is one of the project's specs, as the info popup lists them.
 type specGroup struct {
-	ID     string // of the collection, "" for the main spec
+	ID     string // of the collection
 	Title  string
 	Spec   *openapi.ParsedSpec
 	Server int
@@ -19,13 +19,16 @@ type specGroup struct {
 	Auth *storage.RequestAuth
 }
 
-// specGroups lists the main spec, then those of collections.
+// specGroups lists the specs of all collections.
 func (m Model) specGroups() []specGroup {
-	groups := []specGroup{{Title: m.mainTitle(), Spec: m.Spec, Server: m.SelectedServer}}
+	var groups []specGroup
 	for _, c := range m.Collections {
 		if spec := m.Specs[c.ID].ParsedSpec; spec != nil {
 			groups = append(groups, specGroup{c.ID, c.Name, spec, c.Server, c.Auth})
 		}
+	}
+	if len(groups) == 0 {
+		groups = []specGroup{{Title: m.Spec.Spec.Info.Title, Spec: m.Spec}}
 	}
 	return groups
 }
@@ -61,8 +64,10 @@ func (m Model) serverRows() []serverRow {
 
 // selectServer makes a row's server the active one of its spec.
 func (m Model) selectServer(row serverRow) Model {
-	if row.ID == "" {
-		m.SelectedServer = row.Index
+	if row.ID == "" && m.CollectionName == "" {
+		// Not stored: the next spec opened from here may be another one.
+		m.Collections = slices.Clone(m.Collections)
+		m.collection("").Server = row.Index
 		return m
 	}
 	err := m.Store.UpdateCollection(row.ID, func(c *storage.Collection) { c.Server = row.Index })
@@ -125,19 +130,23 @@ func (m Model) credentialNote(id, name string) string {
 	if id == "" || runner.Credentials(m.Store, "")[name] == "" || m.Spec.Spec.Components == nil {
 		return "not set"
 	}
-	main, ok := m.Spec.Spec.Components.SecuritySchemes[name]
+	first, ok := m.Spec.Spec.Components.SecuritySchemes[name]
 	spec, _ := m.specOf(id)
-	if !ok || spec.Spec.Components == nil || !runner.SameScheme(main, spec.Spec.Components.SecuritySchemes[name]) {
+	if !ok || spec.Spec.Components == nil || !runner.SameScheme(first, spec.Spec.Components.SecuritySchemes[name]) {
+		return "not set"
+	}
+	home := m.collection("")
+	if home == nil {
 		return "not set"
 	}
 	if host, other := runner.OtherHost(m.baseURL(""), m.baseURL(id), ""); other {
-		return "not set; the one of " + m.mainTitle() + " is not sent to " + host
+		return "not set; the one of " + home.Name + " is not sent to " + host
 	}
-	return "same as " + m.mainTitle()
+	return "same as " + home.Name
 }
 
 // schemesFor lists the schemes a request in a collection can choose: its
-// spec's, then the main ones.
+// spec's, then those of the first one.
 func (m Model) schemesFor(id string) []string {
 	spec, _ := m.specOf(id)
 	names := slices.Clone(authSchemeNames(spec))

@@ -17,7 +17,7 @@ A terminal-based UI for viewing and interacting with OpenAPI/Swagger documentati
 - **Manual request builder** — create and save custom requests not in the spec
 - **Collections** — store named API specs in `~/.tuiagger/` for quick access
 - **Environments** — named variable sets (`dev`, `staging`, `prod`) with `{{variable}}` interpolation
-- **Faker interpolation** — generate realistic test data with `{{faker.internet.email()}}` syntax
+- **Random data** — generate realistic test data with `{{fake.email}}` or `{{fake.number(1,10)}}`
 - **Auth support** — configure Bearer token, Basic auth, or API key in the info panel
 - **Captures and scripts** — store response values in variables with one key, or run JavaScript (`pm.*`) before and after a request
 - **Several APIs in one project** — add further OpenAPI specs, each with its own auth, variables and server
@@ -105,18 +105,18 @@ tuiagger import MyAPI https://example.com/openapi.json
 tuiagger MyAPI
 ```
 
-The spec is kept locally, so the collection opens offline. `Ctrl+R` downloads it again. To replace it by hand, import again with `--force`: saved requests, auth and environments stay, and the old spec is kept as `*.bak`.
+The spec is kept locally, so the collection opens offline. `Ctrl+R` downloads it again. Importing the same source again does the same. To replace the spec by one from elsewhere, import that with `--force`: saved requests, auth and environments stay, and the old spec is kept as `*.bak`.
 
 Saved manual requests, try-it-out overrides, history, settings, and auth/environment config are stored per-collection as JSON files alongside the spec (writes are atomic — write-to-`.tmp`-then-rename — so a killed process mid-write can't corrupt them).
 
 ### Several APIs in one project
 
 ```bash
-tuiagger import Shop ./shop.yaml ./payments.yaml    # the first spec of a new project is its main one
+tuiagger import Shop ./shop.yaml ./payments.yaml
 tuiagger import Shop https://example.com/mail.json  # add one later
 ```
 
-Every further spec becomes a collection with its own endpoints, auth, variables, server and saved requests. Inside the app, `I` asks for files or URLs at any time, and `N` creates an empty collection. Next to collections, the main API is a collapsible group like them. Keys on a collection:
+Every spec is a collection with its own endpoints, auth, variables, server and saved requests. Inside the app, `I` asks for files or URLs at any time, and `N` creates an empty collection. A project with a single spec lists its tags directly. Keys on a collection:
 
 | Key | Action |
 |-----|--------|
@@ -127,7 +127,7 @@ Every further spec becomes a collection with its own endpoints, auth, variables,
 | `R` / `D` | Rename / delete the collection |
 | `m` | New request in it |
 
-A request uses its own auth, else its collection's (`a`), else what its spec asks for. The info panel (`i`) lists the servers and auth schemes of every spec, each with a credential of its own. If a collection has none for a scheme, the main API's credential for the same scheme is used, but only on the main API's server. Collection variables apply unless the active environment has the same ones.
+A request uses its own auth, else its collection's (`a`), else what its spec asks for. The info panel (`i`) lists the servers and auth schemes of every spec, each with a credential of its own. If a collection has none for a scheme, the first collection's credential for the same scheme is used, but only on that one's server. A collection's variables win over those of the active environment, see [VARIABLES.md](VARIABLES.md).
 
 Importing the same file or URL again updates the spec and keeps everything else.
 
@@ -411,27 +411,15 @@ Full example — everything above combined into one body:
 
 A plain array repeats its tag once per item (`<tags>a</tags><tags>b</tags>`), same shape as the form-urlencoded case above. An array of objects repeats the tag with each item's fields nested inside it, rather than a single flat value — XML has no natural "just dump JSON in here" fallback the way a form field does.
 
-## Faker Interpolation
-
-Use `{{faker.*.*()}}` syntax in parameter values and request bodies to generate realistic test data:
+## Variables
 
 ```
-{{faker.internet.email()}}
-{{faker.person.fullName()}}
-{{faker.string.uuid()}}
-{{faker.number.int()}}
+port=8881                     set it: V on a collection, or i > ENVIRONMENTS
+{{port}}                      use it in a request
+{{fake.email}}                random data, needs no setup
 ```
 
-## Environment Variables
-
-Create environments in the info panel (`i` → Tab to Environments) and reference variables with `{{variableName}}` in parameter values, headers, and request bodies:
-
-```
-base_url  =  https://staging.api.example.com
-api_key   =  sk-staging-abc123
-```
-
-Then use `{{base_url}}` or `{{api_key}}` anywhere in your request. The active environment is shown in the header bar.
+[VARIABLES.md](VARIABLES.md) explains the kinds of variables, which one wins, variables in variables and random data.
 
 ## Development
 

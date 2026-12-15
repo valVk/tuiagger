@@ -88,13 +88,22 @@ func TestCollectionVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, inCollection := store.Collection(c.ID).Variables["token"]
-	if srv.last.URL.Path != "/env/collection" || inCollection || ActiveEnvironment(store).Vars["token"] != "new" {
+	if srv.last.URL.Path != "/collection/collection" || inCollection || ActiveEnvironment(store).Vars["token"] != "new" {
 		t.Errorf("%s, environment %v", srv.last.URL.Path, ActiveEnvironment(store).Vars)
+	}
+
+	// Stored where it has an effect.
+	if err := StoreVariables(store, "dev", c.ID, map[string]string{"a": "new", "other": "x"}, []string{"b", "token"}); err != nil {
+		t.Fatal(err)
+	}
+	own, env := store.Collection(c.ID).Variables, ActiveEnvironment(store).Vars
+	if len(own) != 1 || own["a"] != "new" || len(env) != 2 || env["a"] != "env" || env["other"] != "x" {
+		t.Errorf("collection %v, environment %v", own, env)
 	}
 }
 
-// A collection's spec has credentials of its own; the main spec's stand in
-// for missing ones of the same scheme, but only on the main spec's server.
+// A collection's spec has credentials of its own; the first spec's stand in
+// for missing ones of the same scheme, but only on that one's server.
 func TestCredentialsOfSpecs(t *testing.T) {
 	srv, other := newEcho(t, 200, `{}`), newEcho(t, 200, `{}`)
 	bearer := openapi.SecurityScheme{Type: "http", Scheme: "bearer"}
@@ -139,5 +148,34 @@ func TestCredentialsOfSpecs(t *testing.T) {
 		if withheld := test.want == "" && test.scheme.Type == "http"; withheld != strings.Contains(strings.Join(got.Console, ""), "is not sent to") {
 			t.Errorf("%s: console %q", test.name, got.Console)
 		}
+	}
+}
+
+// VARIABLES.md describes this way to use one random value twice.
+func TestRandomValueFromScript(t *testing.T) {
+	srv := newEcho(t, 200, `{}`)
+	req := srv.request(Request{Path: "/{{id}}/{{id}}"})
+	req.PreScript = "pm.variables.set('id', pm.variables.replaceIn('{{fake.uuid}}'));"
+	if got := Run(context.Background(), srv.Client(), Environment{}, req); got.Failed() {
+		t.Fatal(got.Response.Error)
+	}
+	if parts := strings.Split(srv.last.URL.Path, "/"); len(parts) != 3 || len(parts[1]) != 36 || parts[1] != parts[2] {
+		t.Errorf("sent %s", srv.last.URL.Path)
+	}
+}
+
+func TestWrongFakeCallIsNotSent(t *testing.T) {
+	srv := newEcho(t, 200, `{}`)
+	for _, req := range []Request{
+		{Path: "/{{fake.nope}}"},
+		{Path: "/x", Method: "POST", ContentType: "application/json", Body: `{"a": {{fake.number(x,y)}}}`},
+		{Path: "/x", CustomParams: []storage.CustomParameter{{Name: "q", In: "query", Value: "{{fake.nope}}", Enabled: true}}},
+	} {
+		if got := Run(context.Background(), srv.Client(), Environment{}, srv.request(req)); !strings.Contains(got.Response.Error, "fake.n") {
+			t.Errorf("%+v: %q", req, got.Response.Error)
+		}
+	}
+	if srv.last != nil {
+		t.Error("a request was sent")
 	}
 }

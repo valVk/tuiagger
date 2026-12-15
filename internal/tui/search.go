@@ -8,7 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/openapi"
-	"github.com/valVK/tuiagger/internal/request"
+	"github.com/valVK/tuiagger/internal/storage"
 )
 
 // searchState backs the left panel's 'f' filter. Query applies whenever it
@@ -32,30 +32,18 @@ func (m Model) rebuildFlatList() Model {
 
 func (m Model) listContent() listContent {
 	endpoints := map[listGroup][]openapi.ParsedEndpoint{}
-	for tag, list := range m.EndpointsByTag {
-		endpoints[listGroup{Tag: tag}] = list
-	}
 	for id, spec := range m.Specs {
 		for tag, list := range spec.endpoints {
 			endpoints[listGroup{id, tag}] = list
 		}
 	}
-	main := ""
-	if m.grouped() {
-		main = m.mainTitle()
-	}
-	return listContent{Main: main, Tags: m.AllTags, Endpoints: endpoints, Saved: m.SavedRequestsByTag, Collections: m.Collections, Folders: m.Folders}
+	return listContent{Endpoints: endpoints, Saved: m.SavedRequestsByTag, Collections: m.Collections, Folders: m.Folders, Flat: !m.grouped()}
 }
 
-// grouped reports whether the main spec has a row of its own. Without
-// collections to tell it from, its tags are at the top level.
-func (m Model) grouped() bool { return len(m.Collections) > 0 && len(m.AllTags) > 0 }
-
-func (m Model) mainTitle() string {
-	if title := strings.TrimSpace(request.Printable(m.Spec.Spec.Info.Title)); title != "" {
-		return title
-	}
-	return "API"
+// grouped reports whether collections have rows of their own. If there is
+// only the spec that was opened, its tags are at the top level.
+func (m Model) grouped() bool {
+	return slices.ContainsFunc(m.Collections, func(c storage.Collection) bool { return c.ID != "" })
 }
 
 // matchesAll reports whether every term occurs in at least one field, so
@@ -100,7 +88,7 @@ func (m Model) clearSearch() Model {
 // reveal selects a row, expanding the groups it is in.
 func (m Model) reveal(row FlatListItem) Model {
 	expanded := maps.Clone(m.ExpandedTags)
-	if row.Type != ItemCollection && row.Type != ItemMain {
+	if row.Type != ItemCollection {
 		expanded[listGroup{CollectionID: row.CollectionID}] = true
 	}
 	if row.Type == ItemEndpoint || row.Type == ItemSavedRequest {

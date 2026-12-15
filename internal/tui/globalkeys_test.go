@@ -102,8 +102,8 @@ func TestInfoPopupServerSelectionUpdatesSelectedServerAndCloses(t *testing.T) {
 	if m.ShowInfo {
 		t.Errorf("expected Enter to close the info popup, matching useServersKeyboard.ts")
 	}
-	if m.SelectedServer != 0 {
-		t.Errorf("expected server 0 selected, got %d", m.SelectedServer)
+	if m.collection("").Server != 0 {
+		t.Errorf("expected server 0 selected, got %d", m.collection("").Server)
 	}
 }
 

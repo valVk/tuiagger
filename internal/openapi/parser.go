@@ -125,6 +125,15 @@ func Minimal(title, version, server string) []byte {
 	return append(data, '\n')
 }
 
+// Empty is a spec without operations.
+func Empty(title string) *ParsedSpec {
+	spec, err := Parse(Minimal(title, "1.0.0", "http://localhost"), "")
+	if err != nil {
+		panic(err) // not for lack of valid input
+	}
+	return spec
+}
+
 func isRemote(source string) bool {
 	return strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://")
 }

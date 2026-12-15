@@ -105,10 +105,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if collection.Source == "" {
+		parsed = nil // a stand-in
+	}
 	model := tui.New(parsed, displayName).
 		WithServices(request.ClientFor(store.LoadSettings()), store).
-		WithSource(collection.Source).
-		WithOrigin(collection.Origin)
+		WithSource(collection.Source)
 	if err := launchTUI(model); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
@@ -141,6 +143,9 @@ func loadCollection(input string, stderr io.Writer) (*storage.CollectionConfig, 
 // parseCollection reads the local copy of an imported spec, but resolves
 // relative servers and $refs against where it came from.
 func parseCollection(collection *storage.CollectionConfig) (*openapi.ParsedSpec, error) {
+	if collection.Source == "" {
+		return openapi.Empty(collection.Name), nil
+	}
 	data, err := openapi.Load(collection.Source)
 	if err != nil {
 		return nil, err

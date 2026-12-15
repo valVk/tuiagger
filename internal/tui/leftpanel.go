@@ -86,14 +86,13 @@ func (m *Model) toggleTag(group listGroup) {
 }
 
 func (c listContent) allExpanded() map[listGroup]bool {
-	out := map[listGroup]bool{{}: true}
-	for _, tag := range c.Tags {
-		out[listGroup{Tag: tag}] = true
-	}
+	out := map[listGroup]bool{}
 	for _, collection := range c.Collections {
 		out[listGroup{CollectionID: collection.ID}] = true
-		for _, folder := range c.Folders[collection.ID] {
-			out[listGroup{collection.ID, folder}] = true
+	}
+	for id, folders := range c.Folders {
+		for _, folder := range folders {
+			out[listGroup{id, folder}] = true
 		}
 	}
 	return out
@@ -192,7 +191,7 @@ func (m Model) renderLeftPanel(height, width int) string {
 // saved override exists for that endpoint (path/method/body/params), and
 // highlight the path (not the whole row) when selected.
 func (m Model) renderListRow(item FlatListItem, selected bool, width int) string {
-	nested := item.CollectionID != "" || m.grouped()
+	nested := item.CollectionID != "" || (m.grouped() && m.collection("") != nil)
 	if item.Type != ItemEndpoint && item.Type != ItemSavedRequest {
 		arrow := "▶"
 		// A search result shows every match, whatever is expanded.
@@ -207,14 +206,8 @@ func (m Model) renderListRow(item FlatListItem, selected bool, width int) string
 			count = m.collectionSize(item.CollectionID)
 			name = "◆ " + item.Collection.Name
 			style = yellowStyle.Bold(true)
-		case item.Type == ItemMain:
-			count = len(m.Spec.Endpoints) + m.savedIn("")
-			name = "◆ " + m.mainTitle()
-			style = yellowStyle.Bold(true)
-		case item.CollectionID != "":
-			count += len(m.Specs[item.CollectionID].endpoints[item.TagName])
 		default:
-			count += len(m.EndpointsByTag[item.TagName])
+			count += len(m.Specs[item.CollectionID].endpoints[item.TagName])
 		}
 		if nested && item.Type == ItemTag {
 			indent = "  "

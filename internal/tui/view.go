@@ -277,8 +277,6 @@ func (m Model) renderRightPanel(height, width int) string {
 		lines = m.renderSavedRequestLines(item.SavedRequest, inner)
 	case item.Type == ItemCollection:
 		lines = m.renderCollectionLines(item.Collection, inner)
-	case item.Type == ItemMain:
-		lines = m.renderMainLines(inner)
 	}
 
 	visibleHeight := max(height-2, 1)

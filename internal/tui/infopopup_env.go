@@ -235,7 +235,7 @@ func (e environmentsPanelState) UpdateVarEditKey(msg tea.KeyMsg, store *storage.
 		e.Status = ""
 		return e, nil
 	case "enter":
-		key := strings.TrimSpace(e.KeyInput.Value())
+		key := storage.VariableName(e.KeyInput.Value())
 		e.Status = ""
 		if key != "" && store != nil {
 			if err := store.SetEnvironmentVariable(e.selected().Name, key, e.ValueInput.Value()); err != nil {

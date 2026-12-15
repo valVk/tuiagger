@@ -45,8 +45,8 @@ func TestImportFromURL(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout, "19 operations") {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
-	if code, _, stderr := exec("import", "Pets", srv.URL+"/api/openapi.json"); code != 1 || !strings.Contains(stderr, "--force") {
-		t.Errorf("replaced without --force: %d %q", code, stderr)
+	if code, stdout, stderr := exec("import", "Pets", srv.URL+"/api/openapi.json"); code != 0 || !strings.Contains(stdout, "into the existing collection") {
+		t.Errorf("not updated: %d %q %q", code, stdout, stderr)
 	}
 	if code, _, stderr := exec("import", "Pets", srv.URL+"/api/openapi.json", "--force"); code != 0 {
 		t.Errorf("--force failed: %q", stderr)
@@ -56,8 +56,8 @@ func TestImportFromURL(t *testing.T) {
 	if code, _, stderr := exec("Pets"); code != 0 {
 		t.Fatal(stderr)
 	}
-	if got.model.Origin != srv.URL+"/api/openapi.json" || !strings.HasPrefix(got.model.Source, home) {
-		t.Errorf("origin %q, source %q", got.model.Origin, got.model.Source)
+	if got.model.Collections[0].Source != srv.URL+"/api/openapi.json" || !strings.HasPrefix(got.model.Source, home) {
+		t.Errorf("origin %q, source %q", got.model.Collections[0].Source, got.model.Source)
 	}
 	if server := got.model.Spec.Spec.Servers[0].URL; !strings.HasPrefix(server, srv.URL+"/") {
 		t.Errorf("relative server resolved to %q", server)
@@ -101,11 +101,11 @@ func TestImportSpecsAndRun(t *testing.T) {
 	if code, stdout, _ := exec("import", "Proj", mail); code != 0 || !strings.Contains(stdout, "into the existing collection Mail") {
 		t.Errorf("%q", stdout)
 	}
-	if code, _, stderr := exec("import", "Proj", shop); code != 1 || !strings.Contains(stderr, "main spec of Proj already") {
-		t.Errorf("%q", stderr)
+	if code, stdout, _ := exec("import", "Proj", shop); code != 0 || !strings.Contains(stdout, "into the existing collection Shop") {
+		t.Errorf("%q", stdout)
 	}
 	if code, _, _ := exec("import", "Proj", shop, "--force"); code != 0 {
-		t.Error("--force does not replace the main spec")
+		t.Error("--force does not replace the first spec")
 	}
 	if code, _, _ := exec("import", "Proj", shop, pay, "--force"); code != 1 {
 		t.Error("--force took several specs")
@@ -120,9 +120,10 @@ func TestImportSpecsAndRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	collections := store.LoadSavedRequests().Collections
-	if len(collections) != 2 {
+	if len(collections) != 3 {
 		t.Fatalf("%+v", collections)
 	}
+	collections = collections[1:]
 	save := func(name, collection, path string, extras storage.Extras) {
 		store.AddSavedRequest(storage.SavedRequest{Name: name, Tag: "default", ManualRequestState: storage.ManualRequestState{Method: "GET", Path: path, CollectionID: collection, Extras: extras}})
 	}
@@ -157,6 +158,38 @@ func TestImportSpecsAndRun(t *testing.T) {
 		if code, _, stderr := exec(args...); code != 1 || stderr == "" {
 			t.Errorf("%v: exit %d, %q", args, code, stderr)
 		}
+	}
+}
+
+// The first spec can be deleted like any other.
+func TestProjectWithoutFirstSpec(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var files []string
+	for _, name := range []string{"One", "Two"} {
+		path := filepath.Join(t.TempDir(), "spec.json")
+		os.WriteFile(path, []byte(`{"openapi":"3.0.3","info":{"title":"`+name+`","version":"1"},"paths":{"/x":{"get":{"responses":{"200":{"description":"ok"}}}}}}`), 0o600)
+		files = append(files, path)
+	}
+	exec("import", "Proj", files[0], files[1])
+	store, _ := openStore("Proj")
+	if err := store.DeleteCollection(""); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := exec("validate", "Proj"); code != 0 || !strings.Contains(stdout, "in 1 operations") {
+		t.Errorf("%d %q %q", code, stdout, stderr)
+	}
+	got := stubTUI(t)
+	if code, _, stderr := exec("Proj"); code != 0 || len(got.model.Collections) != 1 {
+		t.Errorf("%d %q %+v", code, stderr, got.model.Collections)
+	}
+	if code, _, _ := exec("run", "Proj"); code != 1 {
+		t.Error("ran nothing successfully")
+	}
+	if code, stdout, stderr := exec("import", "Proj", files[0]); code != 0 || !strings.Contains(stdout, "as collection One") {
+		t.Errorf("%q %q", stdout, stderr)
+	}
+	if n := len(store.LoadSavedRequests().Collections); n != 2 {
+		t.Errorf("%d collections", n)
 	}
 }
 

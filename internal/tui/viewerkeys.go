@@ -148,7 +148,7 @@ func (m Model) setCapture(path, variable string) Model {
 		return m
 	}
 	env, collectionID := runner.ActiveEnvironment(m.Store), m.currentCollectionID()
-	if env.Name == "" && collectionID == "" {
+	if env.Name == "" && collectionID == "" && !m.grouped() {
 		m.Notice = "Rule saved, but no environment is active to store " + variable + " in (i, then Tab to ENVIRONMENTS)"
 		return m
 	}

@@ -27,22 +27,29 @@ type saveDialogState struct {
 	Focus string // "name" | "collection" | "tag" | "newTag"
 }
 
-// saveTarget is a collection, or none, with the tags to choose from.
+// saveTarget is a collection with the tags to choose from.
 type saveTarget struct {
 	CollectionID string
 	Name         string
 	Tags         []string
 }
 
-// saveTargets lists where a request can be saved; no collection leads.
+// saveTargets lists where a request can be saved.
 func (m Model) saveTargets() []saveTarget {
-	tags := m.AllTags
-	if !slices.Contains(tags, "default") {
-		tags = append([]string{"default"}, tags...)
-	}
-	targets := []saveTarget{{Name: "(none)", Tags: tags}}
+	var targets []saveTarget
 	for _, c := range m.Collections {
+		if c.ID == "" {
+			tags := m.Folders[""]
+			if !slices.Contains(tags, "default") {
+				tags = append([]string{"default"}, tags...)
+			}
+			targets = append(targets, saveTarget{Name: c.Name, Tags: tags})
+			continue
+		}
 		targets = append(targets, saveTarget{c.ID, c.Name, append([]string{""}, m.Folders[c.ID]...)})
+	}
+	if len(targets) == 0 {
+		targets = []saveTarget{{Name: "(none)", Tags: []string{"default"}}}
 	}
 	return targets
 }
