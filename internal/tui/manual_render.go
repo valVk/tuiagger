@@ -96,6 +96,9 @@ func (m Model) renderManualLines(width int) []string {
 	banner += dimStyle.Render("[ Cancel (Esc) ] ")
 	lines = append(lines, lipgloss.NewStyle().Width(inner).Align(lipgloss.Right).Render(banner), "")
 
+	lines = append(lines, dimStyle.Render("auth: ")+describeRequestAuth(manual.Auth)+dimStyle.Render(" (a)"))
+	lines = append(lines, renderExtras(manual.Extras)...)
+
 	headerParams, params := splitCustomParams(manual.Params)
 
 	// HeadersSection.tsx renders above ParametersSection here too, matching
@@ -146,11 +149,7 @@ func (m Model) renderManualLines(width int) []string {
 		})...)
 	}
 
-	if m.Viewer.Response != nil {
-		lines = append(lines, m.renderResponseBlock(inner)...)
-	}
-
-	return lines
+	return append(lines, m.renderResponseBlock(inner)...)
 }
 
 // paramEditWidgets bundles the name/value text inputs shared by any

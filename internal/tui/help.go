@@ -14,17 +14,15 @@ type helpSection struct {
 	entries []helpEntry
 }
 
-// helpSections is a verbatim port of HelpPopup.tsx's SECTIONS — the
-// authoritative shortcut inventory for the whole app. Kept in the same
-// order/grouping/wording as the TS source, including entries for keys not
-// yet wired in this rewrite (manual request builder, environments) — the
-// cheatsheet documents the target UX, not just what's implemented today.
+// helpSections is the authoritative shortcut inventory for the whole app.
 var helpSections = []helpSection{
 	{"GLOBAL", []helpEntry{
 		{"q", "Quit"},
-		{"Ctrl+R", "Reload spec"},
-		{"i", "Info panel (servers / auth / envs)"},
+		{"Ctrl+R", "Reload / update spec"},
+		{"i", "Info panel (servers / auth / settings)"},
 		{"S", "Browse schemas"},
+		{"H", "History of executed requests"},
+		{"Esc", "Cancel a running request"},
 		{"[", "Toggle left panel width"},
 		{"?", "Toggle this help"},
 	}},
@@ -47,10 +45,13 @@ var helpSections = []helpSection{
 		{"t", "Enter try-it-out mode"},
 		{"e", "Quick execute (uses saved params)"},
 		{"m", "New manual request"},
+		{"P", "New request from a curl command"},
 		{"E", "Edit saved request"},
 		{"D", "Delete saved request"},
 		{"\\", "Toggle request / response tab"},
 		{"/", "Cycle response status tabs"},
+		{"A", "Cycle the Accept content type"},
+		{"< / >", "Edit pre-request / post-response script"},
 	}},
 	{"TRY IT OUT / MANUAL", []helpEntry{
 		{"e", "Execute request"},
@@ -59,6 +60,8 @@ var helpSections = []helpSection{
 		{"s", "Save request (manual mode)"},
 		{"d", "Delete request (manual edit)"},
 		{"r", "Reset overrides (tryit only)"},
+		{"A", "Cycle Accept type (tryit only)"},
+		{"< / >", "Edit pre-request / post-response script"},
 		{"Esc", "Exit (NORMAL mode only)"},
 	}},
 	{"PARAMETERS / HEADERS", []helpEntry{
@@ -85,14 +88,18 @@ var helpSections = []helpSection{
 		{"g / G", "Jump to top / bottom"},
 		{"v", "Toggle visual selection"},
 		{"y", "Yank selection (or full body)"},
+		{"F", "Find text, or .path to filter JSON"},
+		{"n / N", "Next / previous match"},
+		{"=", "Store the value in a variable"},
 		{"C", "Yank the curl command"},
+		{"$", "Curl for sh / PowerShell / cmd"},
 		{"w", "Save the body to a file"},
-		{"Esc", "Cancel visual mode"},
+		{"Esc", "Cancel selection / find"},
 	}},
 	{"INFO PANEL  (i)", []helpEntry{
-		{"Tab", "Switch section (Servers / Auth / Envs)"},
+		{"Tab", "Switch section"},
 		{"j / k", "Navigate items"},
-		{"Enter", "Select server / edit credential / activate env"},
+		{"Enter", "Select / edit / activate"},
 		{"o", "Get an OAuth token (on an OAuth scheme)"},
 		{"Esc", "Close panel"},
 	}},
@@ -104,8 +111,9 @@ var helpSections = []helpSection{
 		{"Esc", "Back to env list"},
 	}},
 	{"MANUAL REQUEST  (m)", []helpEntry{
-		{"Tab", "Next field (path / params / body)"},
 		{"p", "Edit path"},
+		{"a", "Edit this request's auth"},
+		{"P", "Paste a curl command"},
 		{"m", "Cycle HTTP method"},
 		{"e", "Execute request"},
 		{"s", "Save request (name/tag dialog)"},
@@ -134,16 +142,19 @@ func flattenHelpSections(sections []helpSection) []helpLine {
 	return lines
 }
 
-var (
-	helpLeftLines, helpRightLines []helpLine
-	helpContentHeight             int
-)
-
-func init() {
+// helpColumns lays the sections out in two columns, or in one if two don't
+// fit.
+func helpColumns(width int) (left, right []helpLine) {
+	if width-4 < 2*(helpKeyWidth+helpDescWidth)+helpColGap {
+		return flattenHelpSections(helpSections), nil
+	}
 	mid := (len(helpSections) + 1) / 2
-	helpLeftLines = flattenHelpSections(helpSections[:mid])
-	helpRightLines = flattenHelpSections(helpSections[mid:])
-	helpContentHeight = max(len(helpLeftLines), len(helpRightLines))
+	return flattenHelpSections(helpSections[:mid]), flattenHelpSections(helpSections[mid:])
+}
+
+func helpMaxScroll(width, viewHeight int) int {
+	left, right := helpColumns(width)
+	return max(len(left)-viewHeight, len(right)-viewHeight, 0)
 }
 
 // helpPopupState backs the '?' overlay. A nested widget the root Model
@@ -158,8 +169,7 @@ type helpPopupState struct {
 // Update moves the scroll position, or reports that '?'/Esc should close
 // the popup — ShowHelp is root-owned, so this can't just clear it itself
 // (same "report the change" shape as serversPanelState.Update).
-func (h helpPopupState) Update(key string, viewHeight int) (next helpPopupState, closePopup bool) {
-	maxScroll := max(helpContentHeight-viewHeight, 0)
+func (h helpPopupState) Update(key string, maxScroll int) (next helpPopupState, closePopup bool) {
 	next = h
 	switch key {
 	case "?", "esc":
@@ -177,9 +187,9 @@ func (h helpPopupState) Update(key string, viewHeight int) (next helpPopupState,
 }
 
 func (m Model) handleHelpKey(key string) (tea.Model, tea.Cmd) {
-	viewHeight := max(m.Height-6-3, 1) // matches View's viewHeight below
+	viewHeight := max(max(m.Height-8, 10)-1, 1) // matches View's viewHeight below
 	var closePopup bool
-	m.Help, closePopup = m.Help.Update(key, viewHeight)
+	m.Help, closePopup = m.Help.Update(key, helpMaxScroll(m.Width, viewHeight))
 	if closePopup {
 		m.ShowHelp = false
 	}
@@ -216,12 +226,13 @@ func renderHelpLine(l helpLine) string {
 // two-panel body (Header/StatusBar stay visible around it), two scrollable
 // columns of flattened sections.
 func (h helpPopupState) View(height, width int) string {
-	viewHeight := max(height-3, 1) // border top+bottom (2) + title row (1)
-	maxScroll := max(helpContentHeight-viewHeight, 0)
+	viewHeight := max(height-1, 1) // title row
+	maxScroll := helpMaxScroll(width, viewHeight)
 	scroll := min(h.Scroll, maxScroll)
 
-	leftSlice := sliceHelpLines(helpLeftLines, scroll, viewHeight)
-	rightSlice := sliceHelpLines(helpRightLines, scroll, viewHeight)
+	leftLines, rightLines := helpColumns(width)
+	leftSlice := sliceHelpLines(leftLines, scroll, viewHeight)
+	rightSlice := sliceHelpLines(rightLines, scroll, viewHeight)
 
 	var leftCol, rightCol []string
 	for _, l := range leftSlice {
@@ -232,11 +243,14 @@ func (h helpPopupState) View(height, width int) string {
 	}
 
 	colWidth := helpKeyWidth + helpDescWidth
-	body := lipgloss.JoinHorizontal(lipgloss.Top,
-		lipgloss.NewStyle().Width(colWidth).Render(strings.Join(leftCol, "\n")),
-		strings.Repeat(" ", helpColGap),
-		lipgloss.NewStyle().Width(colWidth).Render(strings.Join(rightCol, "\n")),
-	)
+	body := strings.Join(leftCol, "\n")
+	if rightLines != nil {
+		body = lipgloss.JoinHorizontal(lipgloss.Top,
+			lipgloss.NewStyle().Width(colWidth).Render(body),
+			strings.Repeat(" ", helpColGap),
+			lipgloss.NewStyle().Width(colWidth).Render(strings.Join(rightCol, "\n")),
+		)
+	}
 
 	titleRight := "?/Esc: close"
 	if maxScroll > 0 {

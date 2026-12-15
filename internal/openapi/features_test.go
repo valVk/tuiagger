@@ -193,8 +193,13 @@ func TestRemoteSpecCannotReadLocalFiles(t *testing.T) {
 	if err != nil {
 		return
 	}
-	if s := p.Endpoints[0].Operation.Responses[0].Response.Content["application/json"].Schema; s != nil && len(s.Properties) > 0 {
-		t.Errorf("remote spec read a local file: %+v", s)
+	if len(p.Problems) == 0 {
+		t.Error("the unresolved $ref is not reported")
+	}
+	for _, r := range p.Endpoints[0].Operation.Responses {
+		if s := r.Response.Content["application/json"].Schema; s != nil && len(s.Properties) > 0 {
+			t.Errorf("remote spec read a local file: %+v", s)
+		}
 	}
 }
 

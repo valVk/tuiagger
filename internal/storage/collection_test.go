@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,7 +53,7 @@ func TestResolveCollectionNamedFindsSpecIgnoresInternalFiles(t *testing.T) {
 
 	// Internal files should never be picked as the spec file, even though
 	// they match the extension filter.
-	for _, f := range []string{"overrides.json", "auth.json", "saved-requests.json", "environments.json"} {
+	for _, f := range []string{"overrides.json", "auth.json", "saved-requests.json", "environments.json", "collection.json", "history.json", "settings.json"} {
 		if err := os.WriteFile(filepath.Join(collectionDir, f), []byte("{}"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -99,5 +100,29 @@ func TestListCollections(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected TestListCollectionsXYZ in %v", names)
+	}
+}
+
+func TestCreateCollection(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, name := range []string{"", "..", ".x", "a/b", `a\b`, "x.json", "-v", "http:"} {
+		if _, err := CreateCollection(name, []byte("{}"), "", false); err == nil {
+			t.Errorf("name %q accepted", name)
+		}
+	}
+	const url = "https://example.com/openapi.json"
+	cfg, err := CreateCollection("Pets", []byte("{}"), url, false)
+	if err != nil || cfg.Origin != url || filepath.Base(cfg.Source) != "openapi.json" {
+		t.Fatalf("got %+v, %v", cfg, err)
+	}
+	if _, err := CreateCollection("Pets", []byte("x: 1"), url, false); !errors.Is(err, ErrCollectionExists) {
+		t.Errorf("expected ErrCollectionExists, got %v", err)
+	}
+	cfg, err = CreateCollection("Pets", []byte("x: 1"), "", true)
+	if err != nil || cfg.Origin != "" || filepath.Base(cfg.Source) != "openapi.yaml" {
+		t.Fatalf("got %+v, %v", cfg, err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Path, "openapi.json.bak")); err != nil {
+		t.Error("replaced spec was not backed up")
 	}
 }

@@ -111,6 +111,14 @@ type Operation struct {
 	// Callbacks names the callbacks this operation may trigger, as
 	// "name: METHOD expression".
 	Callbacks []string
+	// Extensions are the operation's x-* fields.
+	Extensions []Extension
+}
+
+// Extension is one vendor-specific field, its value as compact JSON.
+type Extension struct {
+	Name  string
+	Value string
 }
 
 type ResponseEntry struct {

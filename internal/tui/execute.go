@@ -1,109 +1,134 @@
 package tui
 
 import (
+	"context"
+	"slices"
 	"strings"
 
-	"github.com/valVK/tuiagger/internal/bodyformat"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/openapi"
-	"github.com/valVK/tuiagger/internal/request"
-	"github.com/valVK/tuiagger/internal/storage"
+	"github.com/valVK/tuiagger/internal/runner"
 )
 
-// buildRequestSpec assembles a request.Spec from spec/override context —
-// baseURL selection, env/auth loading, path/query/header collection via
-// collector — shared by try-it-out's executeWithOverride
-// (tryit_execute.go) and the manual builder's runRequestCmd
-// (manual_execute.go). body is interpolated against the loaded
-// environment here; callers needing a body-scaffold fallback (try-it-out)
-// or override persistence (also try-it-out) do that themselves before
-// calling in, since only one caller needs either.
-func buildRequestSpec(servers []openapi.Server, selectedServer int, store *storage.Store, collector *request.ParameterCollector, method, path, body, contentType string, security []openapi.SecurityRequirement, securitySchemes map[string]openapi.SecurityScheme) request.Spec {
-	envVars, authCreds := loadEnvAndAuth(store)
-	collector.EnvVars = envVars
-	for name, credential := range authCreds {
-		authCreds[name] = request.Interpolate(credential, envVars)
+// start runs req in the background, ignoring the key if another request is
+// still running. owner is the list item the response will belong to; before
+// is work to do off the UI goroutine first.
+func (m Model) start(owner string, req runner.Request, before func()) (Model, tea.Cmd) {
+	if m.Loading {
+		return m, nil
 	}
-
-	// bodyformat.WireEncode runs after {{env}} interpolation, not before —
-	// interpolation must see the human-editable text a form-urlencoded
-	// body is still in at this point, not an already percent-escaped
-	// string (where a literal "{{" would already be "%7B%7B" and never
-	// match). It's a no-op for JSON/XML, so every caller runs it
-	// unconditionally rather than special-casing one content type here.
-	interpolatedBody := bodyformat.WireEncode(contentType, request.Interpolate(body, envVars))
-
-	return request.Spec{
-		Method:            method,
-		BaseURL:           resolveBaseURL(servers, selectedServer, envVars),
-		Path:              collector.ApplyPathParams(path),
-		QueryParams:       collector.QueryParams(),
-		HeaderParams:      collector.HeaderParams(),
-		CookieParams:      collector.CookieParams(),
-		Body:              interpolatedBody,
-		Problems:          collector.Problems(),
-		ContentType:       contentType,
-		OperationSecurity: security,
-		SecuritySchemes:   securitySchemes,
-		AuthCredentials:   authCreds,
-	}
-}
-
-// resolveBaseURL is the URL requests go to: the selected server with its
-// {variables} and {{env}} references filled in. A server without a host of
-// its own (a relative URL in a spec loaded from disk, or no servers at all)
-// is placed under the environment's baseUrl.
-func resolveBaseURL(servers []openapi.Server, selected int, envVars map[string]string) string {
-	base := ""
-	if len(servers) > 0 {
-		if selected < 0 || selected >= len(servers) {
-			selected = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	m.Loading = true
+	m.cancelRequest = cancel
+	m.requestSeq++
+	seq, client, store := m.requestSeq, m.HTTPClient, m.Store
+	return m, func() tea.Msg {
+		defer cancel()
+		if before != nil {
+			before()
 		}
-		base = request.Interpolate(servers[selected].ResolvedURL(envVars), envVars)
+		req.Credentials = runner.Credentials(store)
+		result := runner.Run(ctx, client, runner.ActiveEnvironment(store), req)
+		return responseMsg{response: result.Response, curl: result.Curl, owner: owner, seq: seq, result: &result}
 	}
-	if strings.Contains(base, "://") {
-		return base
-	}
-	if host := request.Interpolate(envVars[request.BaseURLVariable], envVars); host != "" {
-		return strings.TrimRight(host, "/") + "/" + strings.TrimLeft(base, "/")
-	}
-	if len(servers) == 0 {
-		return "http://localhost"
-	}
-	return base
 }
 
-// acceptFor picks the Accept header from the content types the operation
-// documents for success, preferring JSON.
-func acceptFor(op *openapi.Operation) string {
-	fallback := "*/*"
+// cancel abandons the running request; its late result is dropped.
+func (m Model) cancel() Model {
+	if m.cancelRequest != nil {
+		m.cancelRequest()
+		m.cancelRequest = nil
+	}
+	m.Loading = false
+	m.requestSeq++
+	m.Notice = "Request cancelled"
+	return m
+}
+
+// applyResponse shows a finished request and stores what it produced.
+func (m Model) applyResponse(msg responseMsg) (Model, tea.Cmd) {
+	if msg.seq != 0 && msg.seq != m.requestSeq {
+		return m, nil
+	}
+	m.Loading = false
+	m.cancelRequest = nil
+	if msg.result != nil && m.Store != nil {
+		err := msg.result.ApplyEnvironment(m.Store)
+		if historyErr := m.Store.AddHistory(msg.result.History); err == nil {
+			err = historyErr
+		}
+		if err != nil {
+			m.Notice = "Request done, but: " + err.Error()
+		}
+	}
+	var cmd tea.Cmd
+	m.Viewer, cmd = m.Viewer.Update(msg)
+	m.RightScroll = m.scrollToResponse()
+	return m, cmd
+}
+
+// viewerOwner identifies what a response on screen would belong to.
+func (m Model) viewerOwner() string {
+	if m.Mode == ModeManual {
+		return manualOwner
+	}
+	if item := m.selectedItem(); item != nil {
+		return item.ID
+	}
+	return ""
+}
+
+// manualOwner owns the responses of the manual builder's draft.
+const manualOwner = "manual"
+
+// viewerShown reports whether the last response belongs to what is selected.
+func (m Model) viewerShown() bool {
+	return m.Viewer.Response != nil && (m.Viewer.Owner == "" || m.Viewer.Owner == m.viewerOwner())
+}
+
+// acceptTypes lists the content types the operation documents for success,
+// preferred one first.
+func acceptTypes(op *openapi.Operation) []string {
+	var fallback []string
 	for _, r := range op.Responses {
 		types := sortedContentTypes(r.Response.Content)
 		if len(types) == 0 {
 			continue
 		}
 		if strings.HasPrefix(r.Status, "2") {
-			return types[0]
+			return types
 		}
 		if r.Status == "default" {
-			fallback = types[0]
+			fallback = types
 		}
 	}
 	return fallback
 }
 
-// loadEnvAndAuth reads the active environment's variables and stored auth
-// credentials at execute time — shared by tryit_execute.go and
-// manual_execute.go so both request paths get {{envVar}} interpolation and
-// auth injection now that Phase 5 wired credential/environment editing
-// into the info popup.
-func loadEnvAndAuth(store *storage.Store) (envVars, authCreds map[string]string) {
-	if store == nil {
-		return nil, nil
+func endpointKey(ep *openapi.ParsedEndpoint) string { return string(ep.Method) + " " + ep.Path }
+
+// acceptFor is the Accept header for ep: the type picked with 'A', or the
+// preferred documented one.
+func (m Model) acceptFor(ep *openapi.ParsedEndpoint) string {
+	types := acceptTypes(ep.Operation)
+	if chosen := m.Accept[endpointKey(ep)]; slices.Contains(types, chosen) {
+		return chosen
 	}
-	envStore := store.LoadEnvironments()
-	if envStore.ActiveIndex >= 0 && envStore.ActiveIndex < len(envStore.Environments) {
-		envVars = envStore.Environments[envStore.ActiveIndex].Variables
+	if len(types) == 0 {
+		return "*/*"
 	}
-	authCreds = store.LoadAuth().Credentials
-	return envVars, authCreds
+	return types[0]
+}
+
+// cycleAccept picks the next response content type for ep.
+func (m Model) cycleAccept(ep *openapi.ParsedEndpoint) Model {
+	types := acceptTypes(ep.Operation)
+	if len(types) < 2 {
+		m.Notice = "Only one response content type is documented"
+		return m
+	}
+	next := types[(slices.Index(types, m.acceptFor(ep))+1)%len(types)]
+	m.Accept[endpointKey(ep)] = next
+	m.Notice = "Accept: " + next
+	return m
 }

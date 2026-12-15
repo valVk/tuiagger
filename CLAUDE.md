@@ -19,6 +19,9 @@ Tuiagger is a CLI application that renders OpenAPI specifications in an interact
 ### Test Data Generation
 - **gofakeit** - Realistic test data via `{{faker.*.*()}}` interpolation
 
+### Scripting
+- **dop251/goja** - Pure-Go JavaScript engine for pre-request / post-response scripts
+
 ### HTTP Client
 - **Native net/http** - For "Try it out" API execution
 
@@ -28,7 +31,8 @@ Tuiagger is a CLI application that renders OpenAPI specifications in an interact
 tuiagger/
 ├── cmd/
 │   └── tuiagger/
-│       └── main.go                    # Entry point, CLI argument handling
+│       ├── main.go                    # Entry point, CLI argument handling, TUI launch
+│       └── commands.go                # import / init / run / validate subcommands
 ├── internal/
 │   ├── tui/
 │   │   ├── model.go                   # Root Model, Update, chrome guards + Mode dispatch
@@ -48,14 +52,20 @@ tuiagger/
 │   │   ├── manual_execute.go          # Manual builder: request execution
 │   │   ├── contenttype.go             # contentTypeCycle — shared content-type cycling (tryit + manual)
 │   │   ├── bodybox.go                 # Shared BODY box render (tryit + manual)
-│   │   ├── execute.go                 # buildRequestSpec — shared by tryit/manual execute
+│   │   ├── execute.go                 # start/cancel a runner.Request, apply its result, response ownership, Accept
 │   │   ├── headertable.go             # Shared HEADERS table sub-widget (tryit + manual)
 │   │   ├── paramtable.go              # Shared custom/add-new PARAMETERS row sub-widget
-│   │   ├── responseviewer.go          # Response body + curl viewer (visual select/yank)
+│   │   ├── responseviewer.go          # Response body + tests/console + curl viewer (visual select/yank)
+│   │   ├── viewerkeys.go              # Viewer keys shared by all modes: find/filter, captures, scripts
+│   │   ├── history.go                 # History overlay (H)
+│   │   ├── authform.go                # Manual builder: per-request auth form (a)
+│   │   ├── curlpaste.go               # Manual builder: request from a curl command (P)
+│   │   ├── markdown.go                # Markdown/HTML descriptions -> styled, wrapped lines
 │   │   ├── infopopup.go               # Info popup: thin parent, section dispatch
 │   │   ├── infopopup_servers.go       # Info popup: SERVERS section
 │   │   ├── infopopup_auth.go          # Info popup: AUTH section
 │   │   ├── infopopup_env.go           # Info popup: ENVIRONMENTS section
+│   │   ├── infopopup_settings.go      # Info popup: SETTINGS and SPEC PROBLEMS sections
 │   │   ├── savedialog.go              # Save dialog for manual requests
 │   │   ├── renametag.go               # Rename-tag overlay
 │   │   ├── search.go                  # Left-panel filter (f), rebuildFlatList
@@ -66,7 +76,16 @@ tuiagger/
 │   │   └── help.go                    # Interactive keyboard shortcut cheatsheet
 │   ├── bodyformat/
 │   │   └── bodyformat.go              # Encode/WireEncode — JSON/form-urlencoded/XML body serialization
+│   ├── jsonpath/
+│   │   └── jsonpath.go                # $.a[0].b lookup, path of a line in indented JSON
+│   ├── postman/
+│   │   └── postman.go                 # Postman collection / environment import
+│   ├── runner/
+│   │   ├── runner.go                  # Runs one request: env, auth, scripts, captures, history entry (no TUI)
+│   │   ├── script.go                  # goja sandbox: limits, host functions
+│   │   └── prelude.js                 # pm.* API on top of the host functions
 │   ├── openapi/
+│   │   ├── lint.go                    # Spec problems
 │   │   ├── parser.go                  # Spec loading, external $ref policy, endpoint/tag extraction
 │   │   ├── convert.go                 # libopenapi model -> plain types (shared schema graph)
 │   │   ├── swagger2.go                # Swagger 2.0 -> OpenAPI 3.0 conversion
@@ -82,14 +101,16 @@ tuiagger/
 │   │   ├── auth.go                    # Security requirement selection, credential injection
 │   │   ├── body.go                    # Wire encoding: multipart, binary, @file references
 │   │   ├── oauth.go                   # OAuth2 / OpenID token requests (PKCE, callback server)
-│   │   ├── curl.go                    # Curl command generation
+│   │   ├── curl.go                    # Curl command generation (sh / PowerShell / cmd)
+│   │   ├── curlparse.go               # Curl command -> request
+│   │   ├── bodyvars.go                # {{env}} in bodies, without letting values add fields or files
 │   │   ├── executor.go                # HTTP request execution
 │   │   ├── faker.go                   # {{faker.*}} interpolation
 │   │   ├── interpolate.go             # {{env}} variable interpolation
 │   │   ├── urlbuilder.go              # URL construction with params
-│   │   └── client.go                  # HttpClient interface + net/http adapter
+│   │   └── client.go                  # HTTPClient interface, client from settings (proxy, TLS, timeout)
 │   └── storage/
-│       ├── collection.go              # Collection name -> spec path resolution
+│       ├── collection.go              # Collection name -> spec path resolution, creating collections
 │       ├── persistence.go             # Atomic file I/O for all stored data
 │       └── types.go                   # Override/saved-request/auth/env types
 ├── scripts/
@@ -141,8 +162,10 @@ tuiagger/
 ```
 Global:
   q             - Quit
-  Ctrl+r        - Reload spec
-  i             - Toggle info panel (servers / auth / environments)
+  Ctrl+r        - Reload spec (imported collections: update from the source)
+  i             - Toggle info panel (servers / auth / environments / settings / problems)
+  H             - History of executed requests (Enter opens one in the builder, x removes it)
+  Esc           - Cancel a running request
   ?             - Toggle help cheatsheet
   [             - Toggle left panel width
   S             - Browse component schemas
@@ -168,8 +191,11 @@ Right Panel (browse):
   m             - Open manual request builder
   E             - Edit selected saved request
   D             - Delete selected saved request
+  P             - New manual request from the curl command in the clipboard
   \             - Toggle request / response tab
   /             - Cycle response status tabs
+  A             - Cycle the response content type sent as Accept (also in try-it-out)
+  < / >         - Edit the pre-request / post-response script in $EDITOR (all modes)
 
 Try It Out:
   e             - Execute request
@@ -194,18 +220,23 @@ Parameters / Headers:
   c             - Cycle param type (query / path)
   Tab           - Move to next section
 
-Response Body:
+Response Body (browse, try-it-out and manual builder):
   J / K         - Scroll down / up
   j / k         - Also work as J/K while a visual selection is active
   g / G         - Jump to top / bottom
   v             - Toggle visual selection mode
   y             - Yank selection (or full body) to clipboard
+  F             - Find text; a query starting with . or $ is a JSON path that filters the body
+  n / N         - Next / previous match
+  =             - Store the value under the cursor in an environment variable, now and after
+                  every run (empty name: stop)
   C             - Yank the generated curl command to clipboard
+  $             - Write the curl command for sh / PowerShell / cmd
   w             - Save the raw body to tuiagger-response-<time>.<ext> in cwd
-  Esc           - Cancel visual mode
+  Esc           - Cancel visual mode, then the filter
 
 Info Panel (i):
-  Tab           - Switch section (Servers / Auth / Environments)
+  Tab           - Switch section (Servers / Auth / Environments / Settings / Spec problems)
   j / k         - Navigate items
   Enter         - Select server / edit credential / activate environment
   o             - Get an OAuth token (AUTH section, oauth2 / openIdConnect schemes)
@@ -221,6 +252,8 @@ Environments:
 Manual Request (m):
   p             - Edit path
   m             - Cycle HTTP method
+  a             - Edit this request's auth (inherit / none / bearer / basic / apikey / a spec scheme)
+  P             - Replace the draft with the curl command in the clipboard
   e             - Execute request
   s             - Save request (opens name/tag dialog)
   d             - Delete request (only while editing a saved request via 'E')
@@ -274,6 +307,20 @@ Save Dialog (s):
 - Applied automatically to executed requests
 - Stored per-collection in `auth.json` (all data files are mode 0600)
 
+### Captures and scripts
+- `=` in the response viewer stores a JSON value in the active environment after every run of that request
+- Scripts are JavaScript with a Postman-compatible subset: `pm.environment` / `pm.variables` / `pm.request` (mutable before sending) / `pm.response` / `pm.test` / `pm.expect` / `console.log`. `pm.globals` and `pm.collectionVariables` are the active environment. No `pm.sendRequest`, no `require`
+- Order: pre-request script, interpolation, request, captures, post-response script. A failing pre-request script stops the request
+- Scripts have 2 seconds and no file or network access, and can't add file references to a body
+- Both belong to the endpoint's override or the saved request; results show under TESTS and CONSOLE
+
+### Credentials and other hosts
+- A request with an absolute URL to a host other than the selected server doesn't get the spec's credentials; give it its own auth (`a`)
+
+### Settings
+- Per collection, in the info panel: timeout, redirects, proxy, TLS verification, CA certificate, client certificate
+- Invalid settings make requests fail instead of falling back to defaults (`request.ClientFor`)
+
 ### Faker Interpolation
 - Use `{{faker.internet.email()}}`, `{{faker.person.fullName()}}`, etc. in any field
 - Body scaffolding auto-generates realistic values from the response schema
@@ -309,6 +356,10 @@ Save Dialog (s):
 ```bash
 tuiagger <collection>                                      # ~/.tuiagger/<collection>/
 tuiagger <spec-path-or-url>                                # local file or URL
+tuiagger import <name> <file-or-url> [--force]             # save a spec or Postman export as a collection
+tuiagger init <name>                                       # create an empty collection
+tuiagger run <collection> [filter] [--env <name>] [--bail] # run saved requests, exit 1 on failure
+tuiagger validate <collection-or-spec>                     # list spec problems, exit 1 if any
 tuiagger --list                                            # list collections
 tuiagger --help
 tuiagger --version
@@ -325,18 +376,22 @@ Stored in `~/.tuiagger/<name>/`. Each directory holds an OpenAPI spec plus per-c
 
 ```
 ~/.tuiagger/MyAPI/
-├── openapi.json          # your spec (bring your own)
+├── openapi.json          # the spec
+├── collection.json       # where it was imported from (tuiagger import)
 ├── overrides.json        # saved try-it-out parameter values
 ├── saved-requests.json   # manual requests
 ├── auth.json             # auth credentials
-└── environments.json     # named environment variable sets
+├── environments.json     # named environment variable sets
+├── history.json          # last 100 executed requests, without stored credentials
+└── settings.json         # timeout, proxy, TLS
 ```
 
 ```bash
-mkdir -p ~/.tuiagger/MyAPI
-cp openapi.json ~/.tuiagger/MyAPI/
+tuiagger import MyAPI https://example.com/openapi.json   # or copy a spec into the directory
 tuiagger MyAPI
 ```
+
+An imported collection opens from its local copy, with relative servers and `$ref`s resolved against the source; `Ctrl+r` downloads it again. `--force` replaces only the spec (the old one is kept as `*.bak`). A Postman collection can also be imported into an existing collection: its requests are added, folders become tags, its variables an environment. Files it uploads have to be chosen again by hand, on purpose.
 
 ## Persistence
 
@@ -345,6 +400,8 @@ All state is written to the collection directory (or `.tuiagger/` in cwd for non
 ## Services / DI
 
 `internal/request` defines an `HttpClient` interface. The production adapter uses native `net/http`. This seam exists to allow the HTTP layer to be swapped (e.g. for tests) without touching request logic.
+
+`internal/runner` runs a request with everything around it and knows nothing about the TUI: `Update` starts it through `Model.start` and applies the returned environment changes and history entry; `tuiagger run` calls it directly.
 
 ## Test Data
 
@@ -365,7 +422,8 @@ https://petstore3.swagger.io/api/v3/openapi.json
 - Body scaffolding from schema
 - External editor (`$EDITOR`) for request bodies
 - Local persistence per collection
+- Request history, captures, pre/post scripts, curl and Postman import, headless runs
+- Spec linting
 
 **Out of Scope:**
-- Request history
 - WebSocket / streaming responses

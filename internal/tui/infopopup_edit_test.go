@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/valVK/tuiagger/internal/runner"
 )
 
 // gotoInfoSection opens the info popup (if not already open) and presses
@@ -114,8 +116,8 @@ func TestEnvironmentAddActivateDelete(t *testing.T) {
 	if got := m.Store.LoadEnvironments().ActiveIndex; got != 0 {
 		t.Errorf("expected env 0 activated, got %d", got)
 	}
-	if m.activeEnvName() != "dev" {
-		t.Errorf("expected activeEnvName 'dev', got %q", m.activeEnvName())
+	if runner.ActiveEnvironment(m.Store).Name != "dev" {
+		t.Errorf("expected activeEnvName 'dev', got %q", runner.ActiveEnvironment(m.Store).Name)
 	}
 
 	out := m.View()

@@ -180,42 +180,12 @@ func (m Model) saveManualRequest(name, tag string) Model {
 		m.Store.AddCustomTag(storage.CustomTag{Name: tag})
 	}
 
-	var queryParams, headers []storage.KeyValuePair
-	for _, p := range manual.Params {
-		kv := storage.KeyValuePair{ID: p.ID, Key: p.Name, Value: p.Value, Enabled: p.Enabled}
-		if p.In == "header" {
-			headers = append(headers, kv)
-		} else {
-			queryParams = append(queryParams, kv)
-		}
-	}
-
-	method := manual.Method
-	if method == "" {
-		method = "GET"
-	}
-
-	contentType := manualSelectedContentType(manual.ContentTypeTab)
 	if manual.EditingRequest != nil {
 		m.Store.UpdateSavedRequest(manual.EditingRequest.ID, func(r *storage.SavedRequest) {
-			r.Method = method
-			r.Path = manual.Path
-			r.QueryParams = queryParams
-			r.Headers = headers
-			r.Body = manual.Body
-			r.ContentType = contentType
-			r.Name = name
-			r.Tag = tag
+			r.ManualRequestState, r.Name, r.Tag = manual.request(), name, tag
 		})
 	} else {
-		m.Store.AddSavedRequest(storage.SavedRequest{
-			ManualRequestState: storage.ManualRequestState{
-				Method: method, Path: manual.Path, QueryParams: queryParams, Headers: headers,
-				Body: manual.Body, ContentType: contentType,
-			},
-			Name: name,
-			Tag:  tag,
-		})
+		m.Store.AddSavedRequest(storage.SavedRequest{ManualRequestState: manual.request(), Name: name, Tag: tag})
 	}
 
 	return m.exitManual().refreshSavedRequests()

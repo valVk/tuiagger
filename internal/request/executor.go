@@ -30,6 +30,8 @@ type Response struct {
 	RequestURL     string
 	RequestHeaders map[string]string
 	RequestBody    string
+	// CurlFor holds the equivalent curl command for every Shell.
+	CurlFor [shellCount]string
 }
 
 // Execute builds and sends spec's request, matching useRequest.ts's
@@ -56,7 +58,7 @@ func Execute(client HTTPClient, spec Spec) (*Response, string) {
 			Status: 0, StatusText: "Error", Error: err.Error(),
 			TimeMs:        time.Since(start).Milliseconds(),
 			RequestMethod: built.Method, RequestURL: built.URL,
-			RequestHeaders: headerMap, RequestBody: built.BodyDisplay,
+			RequestHeaders: headerMap, RequestBody: built.BodyDisplay, CurlFor: built.CurlFor,
 		}, built.Curl
 	}
 	for _, h := range built.Headers {
@@ -69,14 +71,14 @@ func Execute(client HTTPClient, spec Spec) (*Response, string) {
 		return &Response{
 			Status: 0, StatusText: "Error", Error: err.Error(), TimeMs: elapsed,
 			RequestMethod: built.Method, RequestURL: built.URL,
-			RequestHeaders: headerMap, RequestBody: built.BodyDisplay,
+			RequestHeaders: headerMap, RequestBody: built.BodyDisplay, CurlFor: built.CurlFor,
 		}, built.Curl
 	}
 	defer res.Body.Close()
 
 	responseHeaders := make(map[string]string, len(res.Header))
 	for k := range res.Header {
-		responseHeaders[k] = printable(strings.Join(res.Header.Values(k), "\n"))
+		responseHeaders[k] = Printable(strings.Join(res.Header.Values(k), "\n"))
 	}
 
 	bodyBytes, readErr := io.ReadAll(res.Body)
@@ -97,6 +99,7 @@ func Execute(client HTTPClient, spec Spec) (*Response, string) {
 		RequestURL:     built.URL,
 		RequestHeaders: headerMap,
 		RequestBody:    built.BodyDisplay,
+		CurlFor:        built.CurlFor,
 	}, built.Curl
 }
 
@@ -109,22 +112,22 @@ func responseText(contentType string, body []byte) string {
 	if mediaType != "" && bodyformat.IsJSON(mediaType) {
 		var buf bytes.Buffer
 		if json.Indent(&buf, body, "", "  ") == nil {
-			return printable(buf.String())
+			return Printable(buf.String())
 		}
 	}
 	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
 		return fmt.Sprintf("(binary response, %d bytes, press w to save it)", len(body))
 	}
 	if mediaType == "text/html" || mediaType == "application/xhtml+xml" {
-		return printable(openapi.HTMLToPlainText(string(body)))
+		return Printable(openapi.HTMLToPlainText(string(body)))
 	}
-	return printable(string(body))
+	return Printable(string(body))
 }
 
-// printable drops control characters, so a response can't send escape
+// Printable drops control characters, so a response can't send escape
 // sequences to the terminal, and expands tabs, whose width the layout
 // couldn't account for.
-func printable(s string) string {
+func Printable(s string) string {
 	s = strings.ReplaceAll(s, "\t", "    ")
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && unicode.IsControl(r) {

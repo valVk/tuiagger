@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/valVK/tuiagger/internal/openapi"
+	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -190,7 +191,7 @@ func (m Model) handleOAuthFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.Info.Auth.Status = err.Error()
 				return m, nil
 			}
-			envVars, _ = loadEnvAndAuth(m.Store)
+			envVars = runner.ActiveEnvironment(m.Store).Vars
 		}
 		m.Info.Auth.Form = oauthFormState{}
 		if m.HTTPClient == nil {

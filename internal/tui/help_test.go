@@ -34,8 +34,8 @@ func TestRenderHelpLineShortKeyStillPadded(t *testing.T) {
 
 // TestHelpSectionsMatchClaudeMdForManualRequest is a regression test for a
 // real drift caught during a Phase 7 cross-check: help.go's "MANUAL
-// REQUEST (m)" section still had the pre-Phase-4 keybindings (an 'a' key
-// that was never implemented, no 'p'/'m') long after CLAUDE.md's own
+// REQUEST (m)" section still had the pre-Phase-4 keybindings
+// (no 'p'/'m') long after CLAUDE.md's own
 // "Manual Request (m):" table was updated to match what actually shipped.
 func TestHelpSectionsMatchClaudeMdForManualRequest(t *testing.T) {
 	var section *helpSection
@@ -51,13 +51,13 @@ func TestHelpSectionsMatchClaudeMdForManualRequest(t *testing.T) {
 	for _, e := range section.entries {
 		keys[e.keys] = true
 	}
-	for _, want := range []string{"Tab", "p", "m", "e", "s", "d", "Esc"} {
+	for _, want := range []string{"p", "m", "a", "P", "e", "s", "d", "Esc"} {
 		if !keys[want] {
 			t.Errorf("expected MANUAL REQUEST section to document %q (matches CLAUDE.md's Manual Request table)", want)
 		}
 	}
-	if keys["a"] {
-		t.Errorf("expected the stale 'a' entry (never implemented) to be gone")
+	if keys["Tab"] {
+		t.Errorf("Tab does nothing in the builder and must not be documented")
 	}
 }
 

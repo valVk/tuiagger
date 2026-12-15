@@ -30,7 +30,7 @@ type encodedBody struct {
 	// display is what the request tab shows; payload may be binary.
 	display string
 	// curl holds the equivalent curl data arguments.
-	curl []string
+	curl []curlArg
 }
 
 // encodeBody turns the editable body text into wire bytes. multipart bodies
@@ -53,15 +53,11 @@ func encodeBody(contentType, text string) (encodedBody, error) {
 		return encodedBody{
 			payload: string(data), contentType: contentType,
 			display: fmt.Sprintf("@%s (%d bytes)", path, len(data)),
-			curl:    []string{"--data-binary " + shellQuote("@"+path)},
+			curl:    []curlArg{{"--data-binary", "@" + path}},
 		}, nil
 	}
 	out := encodedBody{payload: text, contentType: contentType, display: text}
-	flag := "-d "
-	if strings.HasPrefix(text, "@") {
-		flag = "--data-raw "
-	}
-	out.curl = []string{flag + shellQuote(text)}
+	out.curl = []curlArg{curlData(text)}
 	return out, nil
 }
 
@@ -82,7 +78,7 @@ func filePath(value string) (string, bool) {
 func encodeMultipart(text string) (encodedBody, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
-	var curl []string
+	var curl []curlArg
 	for line := range strings.SplitSeq(text, "\n") {
 		name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
@@ -94,13 +90,13 @@ func encodeMultipart(text string) (encodedBody, error) {
 			if err := w.WriteField(name, value); err != nil {
 				return encodedBody{}, err
 			}
-			curl = append(curl, "--form-string "+shellQuote(name+"="+value))
+			curl = append(curl, curlArg{"--form-string", name + "=" + value})
 			continue
 		}
 		if err := writeFilePart(w, name, path); err != nil {
 			return encodedBody{}, fmt.Errorf("field %s: %w", name, err)
 		}
-		curl = append(curl, "-F "+shellQuote(name+"=@"+path))
+		curl = append(curl, curlArg{"-F", name + "=@" + path})
 	}
 	if err := w.Close(); err != nil {
 		return encodedBody{}, err

@@ -129,7 +129,7 @@ func doJSON(client HTTPClient, req *http.Request, out any) error {
 		}
 		_ = json.Unmarshal(body, &failure)
 		detail := strings.TrimSpace(failure.Error + " " + failure.Description)
-		return fmt.Errorf("%s %s", res.Status, printable(detail))
+		return fmt.Errorf("%s %s", res.Status, Printable(detail))
 	}
 	return json.Unmarshal(body, out)
 }
@@ -187,7 +187,7 @@ func authorize(ctx context.Context, cfg OAuthConfig, openBrowser func(string) er
 		res := result{code: params.Get("code")}
 		message := "Signed in. You can close this tab and return to tuiagger."
 		if res.code == "" {
-			res.err = fmt.Errorf("authorization failed: %s", printable(strings.TrimSpace(params.Get("error")+" "+params.Get("error_description"))))
+			res.err = fmt.Errorf("authorization failed: %s", Printable(strings.TrimSpace(params.Get("error")+" "+params.Get("error_description"))))
 			message = "Sign-in failed. Return to tuiagger for details."
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

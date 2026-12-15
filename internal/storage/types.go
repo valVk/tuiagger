@@ -28,6 +28,96 @@ type ManualRequestState struct {
 	// this field held content types (see indexOfContentType's doc
 	// comment) still round-trip.
 	ContentType string `json:"bodyType"`
+	// PathParams fill {name} placeholders in Path.
+	PathParams []KeyValuePair `json:"pathParams,omitempty"`
+	// Auth is nil to use the spec's own security.
+	Auth *RequestAuth `json:"auth,omitempty"`
+	Extras
+}
+
+// Kinds of RequestAuth.
+const (
+	AuthNone    = "none"
+	AuthBearer  = "bearer"
+	AuthBasic   = "basic"
+	AuthAPIKey  = "apikey"
+	AuthSchemes = "schemes"
+)
+
+// RequestAuth is one request's own authentication, replacing what the spec
+// would apply.
+type RequestAuth struct {
+	Type string `json:"type"`
+	// Value is the token, "user:password" or the key, depending on Type.
+	Value string `json:"value,omitempty"`
+	// Name and In (header, query, cookie) say where an API key goes.
+	Name string `json:"name,omitempty"`
+	In   string `json:"in,omitempty"`
+	// Schemes names spec security schemes whose stored credentials are used.
+	Schemes []string `json:"schemes,omitempty"`
+}
+
+// Extras is what happens around a request, for spec endpoints and manual
+// requests alike.
+type Extras struct {
+	// Captures copy values from each response into the environment.
+	Captures   []Capture `json:"captures,omitempty"`
+	PreScript  string    `json:"preScript,omitempty"`
+	PostScript string    `json:"postScript,omitempty"`
+}
+
+// IsEmpty reports whether nothing is configured.
+func (e Extras) IsEmpty() bool {
+	return len(e.Captures) == 0 && e.PreScript == "" && e.PostScript == ""
+}
+
+// Capture stores the response value at Path in Variable.
+type Capture struct {
+	Variable string `json:"variable"`
+	Path     string `json:"path"`
+}
+
+// WithCapture returns the captures with path stored in variable, or no
+// longer captured if variable is empty.
+func (e Extras) WithCapture(path, variable string) []Capture {
+	var out []Capture
+	for _, c := range e.Captures {
+		if c.Path != path && c.Variable != variable {
+			out = append(out, c)
+		}
+	}
+	if variable != "" {
+		out = append(out, Capture{Variable: variable, Path: path})
+	}
+	return out
+}
+
+// HistoryEntry is one executed request as it was entered: {{variables}} are
+// unresolved and credentials taken from auth.json are only named.
+type HistoryEntry struct {
+	ManualRequestState
+	Time   string `json:"time"`
+	URL    string `json:"url,omitempty"`
+	Status int    `json:"status"`
+	TimeMs int64  `json:"timeMs"`
+	Error  string `json:"error,omitempty"`
+}
+
+type HistoryStore struct {
+	Version string         `json:"version"`
+	Entries []HistoryEntry `json:"entries"` // newest first
+}
+
+// Settings configures how requests are sent. The zero value is the default.
+type Settings struct {
+	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// Proxy is a URL, "none", or empty to follow HTTP_PROXY and friends.
+	Proxy       string `json:"proxy,omitempty"`
+	InsecureTLS bool   `json:"insecureTLS,omitempty"`
+	CACert      string `json:"caCert,omitempty"`
+	ClientCert  string `json:"clientCert,omitempty"`
+	ClientKey   string `json:"clientKey,omitempty"`
+	NoRedirects bool   `json:"noRedirects,omitempty"`
 }
 
 type SavedRequest struct {
@@ -81,6 +171,7 @@ type EndpointOverride struct {
 	OverridePath   string `json:"overridePath,omitempty"`
 	OverrideMethod string `json:"overrideMethod,omitempty"`
 	LastUsed       string `json:"lastUsed"`
+	Extras
 }
 
 type OverridesStore struct {

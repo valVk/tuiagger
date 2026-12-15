@@ -85,6 +85,22 @@ type tryItState struct {
 	ExampleTab int
 
 	ShowResetConfirm bool
+
+	Extras storage.Extras
+}
+
+// override is the session's state in the form it is stored.
+func (t tryItState) override() storage.EndpointOverride {
+	return storage.EndpointOverride{
+		Params:         t.ParamValues,
+		CustomParams:   t.CustomParams,
+		DisabledParams: disabledSlice(t.DisabledParams),
+		Body:           t.Body,
+		ContentType:    rawContentType(t.Endpoint, t.ContentTypeTab),
+		OverridePath:   t.OverridePath,
+		OverrideMethod: t.OverrideMethod,
+		Extras:         t.Extras,
+	}
 }
 
 // httpMethods is the cycle order for the 'm' key in try-it-out mode,
@@ -116,6 +132,10 @@ func (m Model) enterTryIt() Model {
 			state.OverrideMethod = override.OverrideMethod
 			state.Body = override.Body
 			state.CustomParams = slices.Clone(override.CustomParams)
+			state.Extras = override.Extras
+			if state.ParamValues == nil {
+				state.ParamValues = map[string]string{}
+			}
 			// Restore which content type was selected last time, by
 			// mapping the persisted type string back to its tab index —
 			// see rawContentType's doc comment for why the stored value is
@@ -263,20 +283,7 @@ func encodeForSchema(contentType string, value any, schema *openapi.Schema) stri
 // Body is never empty, so it still gets saved as before).
 func (m Model) exitTryIt() Model {
 	if ep := m.TryIt.Endpoint; ep != nil && m.Store != nil {
-		override := storage.EndpointOverride{
-			Params:         m.TryIt.ParamValues,
-			CustomParams:   m.TryIt.CustomParams,
-			DisabledParams: disabledSlice(m.TryIt.DisabledParams),
-			Body:           m.TryIt.Body,
-			ContentType:    rawContentType(ep, m.TryIt.ContentTypeTab),
-			OverridePath:   m.TryIt.OverridePath,
-			OverrideMethod: m.TryIt.OverrideMethod,
-		}
-		if isEmptyOverride(override) {
-			m.Store.DeleteEndpointOverride(string(ep.Method), ep.Path)
-		} else {
-			m.Store.SaveEndpointOverride(string(ep.Method), ep.Path, override)
-		}
+		saveOverride(m.Store, ep, m.TryIt.override())
 	}
 	m.Mode = ModeBrowse
 	return m
@@ -288,7 +295,7 @@ func (m Model) exitTryIt() Model {
 // empty-but-present override).
 func isEmptyOverride(o storage.EndpointOverride) bool {
 	return len(o.Params) == 0 && len(o.CustomParams) == 0 && len(o.DisabledParams) == 0 &&
-		o.Body == "" && o.ContentType == storage.DefaultContentType && o.OverridePath == "" && o.OverrideMethod == ""
+		o.Body == "" && o.ContentType == storage.DefaultContentType && o.OverridePath == "" && o.OverrideMethod == "" && o.Extras.IsEmpty()
 }
 
 // tryItTotalRows matches ParametersSection.tsx's rows array: required specs,
@@ -342,6 +349,7 @@ func (m Model) resetOverride(ep *openapi.ParsedEndpoint) Model {
 	m.TryIt.ExampleTab = 0
 	m.TryIt.BodyFocused = false
 	m.TryIt.ShowResetConfirm = false
+	m.TryIt.Extras = storage.Extras{}
 	return m
 }
 

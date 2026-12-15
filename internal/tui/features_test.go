@@ -205,7 +205,7 @@ func TestXMLBodyUsesSchemaRootName(t *testing.T) {
 }
 
 func TestTextHelpersRespectWideCharacters(t *testing.T) {
-	for _, l := range wrapLines("привет мир, это описание", 8) {
+	for _, l := range renderMarkdown("привет мир, это описание", 8) {
 		if plain := ansi.Strip(l); ansi.StringWidth(plain) > 8 || strings.ContainsRune(plain, '�') {
 			t.Errorf("bad line %q", plain)
 		}

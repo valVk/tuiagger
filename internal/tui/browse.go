@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/request"
+	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -65,13 +66,13 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.Notice = "Webhooks are sent by the API, there is nothing to call"
 			return m, nil
 		case key == "e" && item.Type == ItemEndpoint:
-			cmd := m.quickExecuteCmd(item.Endpoint)
-			m.Loading = true
-			return m, cmd
+			return m.quickExecute(item.Endpoint)
 		case key == "e" && item.Type == ItemSavedRequest:
-			cmd := m.savedRequestExecuteCmd(item.SavedRequest)
-			m.Loading = true
-			return m, cmd
+			return m.savedRequestExecute(item.SavedRequest)
+		case key == "A" && item.Type == ItemEndpoint:
+			return m.cycleAccept(item.Endpoint), nil
+		case (key == "<" || key == ">") && item.Type != ItemTag:
+			return m, m.editScriptCmd(key)
 		}
 	}
 
@@ -101,6 +102,10 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "m":
 		return m.enterManualNew(), nil
+	case "P":
+		return m.enterManualNew(), pasteCurlCmd
+	case "H":
+		return m.enterHistory(), nil
 	case "f":
 		return m.enterSearch(), nil
 	case "S":
@@ -121,54 +126,11 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleLeftPanelKey(key)
 	}
 
-	// Response-viewer keys (J/K/G/v/y/Esc/\) take priority over generic
-	// scroll (j/k/g) when a response is present — distinct key casing means
-	// both coexist without a mode flag, matching the TS app. Lowercase 'g'
-	// is bound by both ResponseViewer.tsx (jump response cursor to top) and
-	// usePanelNavigation.ts (reset panel scroll) as two independent Ink
-	// input handlers that both fire on the same keypress — replicated here
-	// by routing to the viewer and then still falling through to the
-	// generic handler below, rather than picking one.
-	if m.Viewer.Response != nil {
-		switch key {
-		case "J", "K", "G", "v", "y", "esc", `\`:
-			var cmd tea.Cmd
-			m.Viewer, cmd = m.Viewer.handleKey(key)
-			return m, cmd
-		case "w":
-			return m, saveResponseCmd(m.Viewer.Response)
-		case "C":
-			// Go-only addition, not a TS port — yanks the generated curl
-			// command to the clipboard, independent of tab/selection state.
-			if m.Viewer.Curl != "" {
-				var cmd tea.Cmd
-				m.Viewer, cmd = m.Viewer.yankCurl(m.Viewer.Curl)
-				return m, cmd
-			}
-		case "j", "k":
-			// While actively visual-selecting, lowercase j/k also drive the
-			// response cursor instead of the outer panel scroll — found via
-			// a user report: without this, pressing 'v' then reaching for
-			// the muscle-memory 'j'/'k' (rather than the shifted 'J'/'K'
-			// the hint text actually asks for) just scrolls the panel out
-			// from under the selection, which looks exactly like "can't
-			// expand the selection, it just moves the viewport." Only
-			// active during a selection — outside of one, lowercase j/k
-			// keeps its normal job of reaching content that might be
-			// scrolled out of view above the response section.
-			if m.Viewer.Selecting {
-				viewerKey := "J"
-				if key == "k" {
-					viewerKey = "K"
-				}
-				var cmd tea.Cmd
-				m.Viewer, cmd = m.Viewer.handleKey(viewerKey)
-				return m, cmd
-			}
-		case "g":
-			m.Viewer, _ = m.Viewer.handleKey(key)
-		}
+	next, cmd, handled := m.handleViewerKey(key)
+	if handled {
+		return next, cmd
 	}
+	m = next
 
 	return m.handleRightPanelKey(key)
 }
@@ -219,7 +181,7 @@ func (m Model) renderTagLines(tagName string, width int) []string {
 	lines := []string{boldStyle.Render(tagName), dimStyle.Render(desc), ""}
 	for _, t := range m.Spec.Spec.Tags {
 		if t.Name == tagName && t.Description != "" {
-			lines = append(append(lines, wrapLines(openapi.HTMLToPlainText(t.Description), width)...), "")
+			lines = append(append(lines, renderMarkdown(t.Description, width)...), "")
 		}
 	}
 	for _, ep := range m.EndpointsByTag[tagName] {
@@ -263,12 +225,17 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 		lines = append(lines, boldStyle.Render(op.Summary))
 	}
 	if op.Description != "" {
-		lines = append(lines, wrapLines(openapi.HTMLToPlainText(op.Description), width)...)
+		lines = append(lines, renderMarkdown(op.Description, width)...)
 	}
 	if op.Deprecated {
 		lines = append(lines, yellowStyle.Bold(true).Render("DEPRECATED"))
 	}
 	lines = append(lines, m.renderOperationMeta(op)...)
+	if m.Store != nil {
+		if o := m.Store.GetEndpointOverride(string(ep.Method), ep.Path); o != nil {
+			lines = append(lines, renderExtras(o.Extras)...)
+		}
+	}
 
 	if len(op.Parameters) > 0 {
 		lines = append(lines, "", boldStyle.Render("PARAMETERS"))
@@ -310,7 +277,7 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 		}
 	}
 
-	lines = append(lines, renderResponseTabs(op, m.ResponseTab, active)...)
+	lines = append(lines, renderResponseTabs(op, m.ResponseTab, active, m.acceptFor(ep))...)
 	lines = append(lines, m.renderResponseBlock(width)...)
 
 	return lines
@@ -327,14 +294,16 @@ func (m Model) renderOperationMeta(op *openapi.Operation) []string {
 	add("operationId", op.OperationID)
 	add("auth", m.describeSecurity(op))
 	if len(op.Servers) > 0 {
-		envVars, _ := loadEnvAndAuth(m.Store)
-		add("server", resolveBaseURL(op.Servers, 0, envVars))
+		add("server", runner.ResolveBaseURL(op.Servers, 0, runner.ActiveEnvironment(m.Store).Vars))
 	}
 	if op.ExternalDocs != nil {
 		add("docs", op.ExternalDocs.URL)
 	}
 	for _, cb := range op.Callbacks {
 		add("callback", cb)
+	}
+	for _, x := range op.Extensions {
+		add(x.Name, x.Value)
 	}
 	return lines
 }
@@ -346,7 +315,7 @@ func (m Model) describeSecurity(op *openapi.Operation) string {
 	if requirements == nil {
 		requirements = m.Spec.Spec.Security
 	}
-	_, credentials := loadEnvAndAuth(m.Store)
+	credentials := runner.Credentials(m.Store)
 	var alternatives []string
 	for _, r := range requirements {
 		if len(r) == 0 {
@@ -377,6 +346,10 @@ func (m Model) renderSavedRequestLines(sr *storage.SavedRequest, width int) []st
 		lipgloss.NewStyle().Width(width).Align(lipgloss.Right).Render(banner),
 		boldStyle.Render(sr.Name),
 	}
+	if sr.Auth != nil {
+		lines = append(lines, dimStyle.Render("auth: ")+describeRequestAuth(sr.Auth))
+	}
+	lines = append(lines, renderExtras(sr.Extras)...)
 	section := func(title string, pairs []storage.KeyValuePair) {
 		if len(pairs) == 0 {
 			return
@@ -391,7 +364,7 @@ func (m Model) renderSavedRequestLines(sr *storage.SavedRequest, width int) []st
 		}
 	}
 	section("HEADERS", sr.Headers)
-	section("PARAMETERS", sr.QueryParams)
+	section("PARAMETERS", slices.Concat(sr.PathParams, sr.QueryParams))
 	if sr.Body != "" && request.AllowsBody(sr.Method) {
 		lines = append(lines, "", boldStyle.Render("BODY")+" "+dimStyle.Render(manualSelectedContentType(indexOfContentType(sr.ContentType))))
 		for l := range strings.SplitSeq(sr.Body, "\n") {

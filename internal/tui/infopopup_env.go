@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -297,7 +298,8 @@ func (e environmentsPanelState) viewVarTable(store *storage.Store) []string {
 		if isEditing && e.VarField == "key" {
 			name = e.KeyInput.View()
 		}
-		value := env.Variables[k]
+		// Captured values come from servers.
+		value := strings.ReplaceAll(request.Printable(env.Variables[k]), "\n", " ")
 		if value == "" {
 			value = "-"
 		}

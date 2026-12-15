@@ -17,12 +17,7 @@ type bodyEditedMsg struct {
 	err  error
 }
 
-// editBodyCmd opens body in $EDITOR (vi if unset), suspending the TUI until
-// it exits. $EDITOR may include arguments, e.g. "code --wait".
 func editBodyCmd(body, contentType string) tea.Cmd {
-	fail := func(err error) tea.Cmd {
-		return func() tea.Msg { return bodyEditedMsg{err: err} }
-	}
 	ext := ".txt"
 	switch {
 	case bodyformat.IsJSON(contentType):
@@ -30,12 +25,21 @@ func editBodyCmd(body, contentType string) tea.Cmd {
 	case bodyformat.IsXML(contentType):
 		ext = ".xml"
 	}
-	f, err := os.CreateTemp("", "tuiagger-body-*"+ext) // created with mode 0600
+	return editTextCmd(body, "tuiagger-body-*"+ext, func(text string, err error) tea.Msg { return bodyEditedMsg{text: text, err: err} })
+}
+
+// editTextCmd opens text in $EDITOR (vi if unset), suspending the TUI until
+// it exits. $EDITOR may include arguments, e.g. "code --wait".
+func editTextCmd(text, filePattern string, done func(string, error) tea.Msg) tea.Cmd {
+	fail := func(err error) tea.Cmd {
+		return func() tea.Msg { return done("", err) }
+	}
+	f, err := os.CreateTemp("", filePattern) // created with mode 0600
 	if err != nil {
 		return fail(err)
 	}
 	path := f.Name()
-	_, err = f.WriteString(body)
+	_, err = f.WriteString(text)
 	if err = cmp.Or(err, f.Close()); err != nil {
 		os.Remove(path)
 		return fail(err)
@@ -48,11 +52,11 @@ func editBodyCmd(body, contentType string) tea.Cmd {
 	return tea.ExecProcess(exec.Command(args[0], append(args[1:], path)...), func(err error) tea.Msg {
 		defer os.Remove(path)
 		if err != nil {
-			return bodyEditedMsg{err: fmt.Errorf("%s: %w", args[0], err)}
+			return done("", fmt.Errorf("%s: %w", args[0], err))
 		}
-		text, err := os.ReadFile(path)
-		// Editors end files with a newline the body didn't have.
-		return bodyEditedMsg{text: strings.TrimSuffix(string(text), "\n"), err: err}
+		edited, err := os.ReadFile(path)
+		// Editors end files with a newline the text didn't have.
+		return done(strings.TrimSuffix(string(edited), "\n"), err)
 	})
 }
 

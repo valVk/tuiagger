@@ -72,62 +72,11 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleParamEditKey(msg, params, headerParams, custom)
 	}
 
-	// Response-viewer keys (visual-select/yank/scroll on a response from a
-	// previous execute in this session). TS's ResponseViewer.tsx is wired
-	// isActive={isActive && !isTryItMode} — its own useInput hook never
-	// fires at all while in try-it-out, so there's no way to copy a
-	// response without leaving try-it-out first. That's a real usability
-	// gap, not a TS quirk worth replicating: there's no keybinding
-	// conflict (try-it-out's own switch below never uses v/y/J/K/G), and
-	// "execute, then copy the result" is an extremely common workflow to
-	// lock behind switching modes. Deliberately enabling it here — see
-	// HANDOFF.md.
-	if m.Viewer.Response != nil {
-		switch key {
-		case "J", "K", "G", "v", "y", `\`:
-			var cmd tea.Cmd
-			m.Viewer, cmd = m.Viewer.handleKey(key)
-			return m, cmd
-		case "w":
-			return m, saveResponseCmd(m.Viewer.Response)
-		case "C":
-			// Go-only addition, not a TS port — yanks the generated curl
-			// command to the clipboard, independent of tab/selection state.
-			// Doesn't collide with try-it-out's own 'c' (cycle param type,
-			// lowercase, further down this switch).
-			if m.Viewer.Curl != "" {
-				var cmd tea.Cmd
-				m.Viewer, cmd = m.Viewer.yankCurl(m.Viewer.Curl)
-				return m, cmd
-			}
-		case "j", "k":
-			// While actively visual-selecting, lowercase j/k also drive the
-			// response cursor — see the matching case in model.go's browse-
-			// mode routing for why. In try-it-out specifically, lowercase
-			// j/k are the param-row navigation keys, so without this a
-			// user's muscle-memory 'j' after 'v' would silently move the
-			// PARAMETERS cursor instead of extending the selection.
-			if m.Viewer.Selecting {
-				viewerKey := "J"
-				if key == "k" {
-					viewerKey = "K"
-				}
-				var cmd tea.Cmd
-				m.Viewer, cmd = m.Viewer.handleKey(viewerKey)
-				return m, cmd
-			}
-		case "g":
-			m.Viewer, _ = m.Viewer.handleKey(key)
-		case "esc":
-			// Esc cancels an in-progress visual selection first, same as
-			// browse mode; only exits try-it-out once nothing's selected,
-			// so it doesn't swallow the "back out of try-it-out" gesture.
-			if m.Viewer.Selecting {
-				m.Viewer, _ = m.Viewer.handleKey(key)
-				return m, nil
-			}
-		}
+	next, cmd, handled := m.handleViewerKey(key)
+	if handled {
+		return next, cmd
 	}
+	m = next
 
 	switch key {
 	case "esc":
@@ -202,9 +151,11 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.TryIt.ShowResetConfirm = true
 		return m, nil
 	case "e":
-		cmd := m.executeCmd(ep)
-		m.Loading = true
-		return m, cmd
+		return m.execute(ep)
+	case "A":
+		return m.cycleAccept(ep), nil
+	case "<", ">":
+		return m, m.editScriptCmd(key)
 	}
 	return m, nil
 }
@@ -395,9 +346,7 @@ func (m Model) handleBodyFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// focus), so execute still works here — unlike 'm'/'p'/'r', which
 		// are local to the focused hook and correctly swallowed below.
 		if ep != nil {
-			cmd := m.executeCmd(ep)
-			m.Loading = true
-			return m, cmd
+			return m.execute(ep)
 		}
 		return m, nil
 	case "esc":

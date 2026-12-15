@@ -136,8 +136,10 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 		lines = append(lines, boldStyle.Render(op.Summary))
 	}
 	if op.Description != "" {
-		lines = append(lines, wrapLines(openapi.HTMLToPlainText(op.Description), width)...)
+		lines = append(lines, renderMarkdown(op.Description, width)...)
 	}
+
+	lines = append(lines, renderExtras(m.TryIt.Extras)...)
 
 	// Matches ParametersSection.tsx: this section (header, hints, column
 	// header, and the always-present add-new row) renders unconditionally
@@ -215,7 +217,7 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 	// Matches ResponsesSection.tsx's isActive={isActive && !isTryItMode} —
 	// this section is never "active" while in try-it-out mode, so its
 	// '/:next' hint and per-tab status color never show here.
-	lines = append(lines, renderResponseTabs(op, m.ResponseTab, false)...)
+	lines = append(lines, renderResponseTabs(op, m.ResponseTab, false, m.acceptFor(ep))...)
 	lines = append(lines, m.renderResponseBlock(width)...)
 
 	return lines, cursorLine

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,13 @@ const (
 	overridesFile     = "overrides.json"
 	authFile          = "auth.json"
 	environmentsFile  = "environments.json"
+	historyFile       = "history.json"
+	settingsFile      = "settings.json"
+	collectionFile    = "collection.json"
 )
+
+// maxHistory is how many executed requests are remembered.
+const maxHistory = 100
 
 // Store resolves the on-disk paths for one running instance of tuiagger.
 // collectionDir is the directory holding a named collection's spec (e.g.
@@ -41,7 +48,7 @@ func NewStore(collectionDir, cwd string) (*Store, error) {
 	}
 	s := &Store{collectionDir: collectionDir, cwd: cwd}
 	// Files written by earlier versions were world-readable.
-	for _, path := range []string{s.savedRequestsPath(), s.overridesPath(), s.authPath(), s.environmentsPath()} {
+	for _, path := range []string{s.savedRequestsPath(), s.overridesPath(), s.authPath(), s.environmentsPath(), s.scopedPath(historyFile), s.scopedPath(settingsFile)} {
 		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
 			_ = os.Chmod(path, 0o600)
 		}
@@ -49,9 +56,11 @@ func NewStore(collectionDir, cwd string) (*Store, error) {
 	return s, nil
 }
 
-// savedRequestsPath always lives under cwd/.tuiagger — saved requests are
-// not collection-scoped, matching the TS version's getSavedRequestsPath.
-func (s *Store) savedRequestsPath() string {
+func (s *Store) savedRequestsPath() string { return s.scopedPath(savedRequestsFile) }
+
+// legacySavedRequestsPath is where earlier versions kept a collection's
+// saved requests: in the working directory, shared by all collections.
+func (s *Store) legacySavedRequestsPath() string {
 	return filepath.Join(s.cwd, storageDirName, savedRequestsFile)
 }
 
@@ -75,6 +84,10 @@ func atomicWriteJSON(path string, data any) error {
 	if err != nil {
 		return err
 	}
+	return atomicWrite(path, encoded)
+}
+
+func atomicWrite(path string, encoded []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -105,7 +118,11 @@ func loadJSON[T any](path string, fallback T) T {
 // ============ Saved Requests ============
 
 func (s *Store) LoadSavedRequests() SavedRequestsStore {
-	return loadJSON(s.savedRequestsPath(), defaultSavedRequestsStore())
+	path := s.savedRequestsPath()
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		path = s.legacySavedRequestsPath()
+	}
+	return loadJSON(path, defaultSavedRequestsStore())
 }
 
 func (s *Store) SaveSavedRequests(store SavedRequestsStore) error {
@@ -347,4 +364,54 @@ func (s *Store) DeleteEnvironmentVariable(envIndex int, key string) error {
 	}
 	delete(store.Environments[envIndex].Variables, key)
 	return s.SaveEnvironments(store)
+}
+
+// UpdateEnvironment sets and removes variables of the named environment,
+// reporting whether it exists.
+func (s *Store) UpdateEnvironment(name string, set map[string]string, unset []string) (bool, error) {
+	store := s.LoadEnvironments()
+	for i := range store.Environments {
+		env := &store.Environments[i]
+		if env.Name != name {
+			continue
+		}
+		if env.Variables == nil {
+			env.Variables = map[string]string{}
+		}
+		maps.Copy(env.Variables, set)
+		for _, key := range unset {
+			delete(env.Variables, key)
+		}
+		return true, s.SaveEnvironments(store)
+	}
+	return false, nil
+}
+
+// ============ History ============
+
+func (s *Store) LoadHistory() HistoryStore {
+	return loadJSON(s.scopedPath(historyFile), HistoryStore{Version: "1.0"})
+}
+
+func (s *Store) SaveHistory(store HistoryStore) error {
+	return atomicWriteJSON(s.scopedPath(historyFile), store)
+}
+
+// AddHistory records an executed request, dropping the oldest ones.
+func (s *Store) AddHistory(entry HistoryEntry) error {
+	store := s.LoadHistory()
+	entry.Time = time.Now().UTC().Format(time.RFC3339)
+	store.Entries = append([]HistoryEntry{entry}, store.Entries...)
+	store.Entries = store.Entries[:min(len(store.Entries), maxHistory)]
+	return s.SaveHistory(store)
+}
+
+// ============ Settings ============
+
+func (s *Store) LoadSettings() Settings {
+	return loadJSON(s.scopedPath(settingsFile), Settings{})
+}
+
+func (s *Store) SaveSettings(settings Settings) error {
+	return atomicWriteJSON(s.scopedPath(settingsFile), settings)
 }

@@ -1,17 +1,21 @@
 package tui
 
 import (
+	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/atotto/clipboard"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/request"
+	"github.com/valVK/tuiagger/internal/runner"
 )
 
 // responseViewport matches ResponseViewer.tsx's RESPONSE_VIEWPORT: a fixed
@@ -49,6 +53,21 @@ type responseViewer struct {
 	// same shape as any other top-level component's View.
 	Response *request.Response
 	Curl     string
+	// Owner is the list item the response belongs to, see viewerOwner.
+	Owner string
+	// Result holds test results and script output, if there are any.
+	Result runner.Result
+	// Shell is what the curl command is written for; it outlives responses.
+	Shell request.Shell
+
+	// Query highlights matching lines; Filter replaces Lines by the JSON
+	// value at that path.
+	Query  string
+	Filter string
+
+	Prompt      promptKind
+	Input       textinput.Model
+	CapturePath string
 }
 
 func newResponseViewer(body string) responseViewer {
@@ -71,6 +90,11 @@ func (v responseViewer) Update(msg tea.Msg) (responseViewer, tea.Cmd) {
 		nv := newResponseViewer(msg.response.Body)
 		nv.Response = msg.response
 		nv.Curl = msg.curl
+		nv.Owner = msg.owner
+		nv.Shell = v.Shell
+		if msg.result != nil {
+			nv.Result = *msg.result
+		}
 		return nv, nil
 	case yankExpiredMsg:
 		if msg.curl {
@@ -89,7 +113,7 @@ func (v responseViewer) Update(msg tea.Msg) (responseViewer, tea.Cmd) {
 // layout context supplied by whichever panel is embedding it (try-it-out,
 // browse, or the manual builder), not state the viewer owns itself.
 func (v responseViewer) View(active bool, width int) []string {
-	return v.render(v.Response, v.Curl, active, width)
+	return v.render(v.Response, v.curl(), active, width)
 }
 
 // yankExpiredMsg clears the transient "[yanked]"/"[curl yanked]" indicator,
@@ -194,13 +218,16 @@ func yankCmd(text string) tea.Cmd {
 // curlHeadingLine matches the RESPONSE/REQUEST status line's own pattern —
 // a bold section label plus a right-side hint that becomes "[curl yanked]"
 // right after 'C' is pressed, same as the main status line's "[yanked]".
-func curlHeadingLine(active, yankedCurl bool) string {
+func curlHeadingLine(active, yankedCurl bool, shell request.Shell) string {
 	left := boldStyle.Render("CURL")
+	if shell != request.ShellPOSIX {
+		left += dimStyle.Render(" for " + shell.String())
+	}
 	switch {
 	case yankedCurl:
 		left += lipgloss.NewStyle().Foreground(color2xx).Bold(true).Render("  [curl yanked]")
 	case active:
-		left += dimStyle.Render("  C: yank curl")
+		left += dimStyle.Render("  C: yank curl  $: shell")
 	}
 	return left
 }
@@ -282,7 +309,28 @@ func (v responseViewer) render(resp *request.Response, curl string, active bool,
 		statusText += lipgloss.NewStyle().Foreground(color2xx).Bold(true).Render("  [curl yanked]")
 	}
 
+	if tests := v.Result.Tests; len(tests) > 0 {
+		passed := 0
+		for _, t := range tests {
+			if t.Error == "" {
+				passed++
+			}
+		}
+		color := color2xx
+		if passed < len(tests) {
+			color = color5xx
+		}
+		statusText += lipgloss.NewStyle().Foreground(color).Render(fmt.Sprintf("  tests %d/%d", passed, len(tests)))
+	}
+
 	right := ""
+	if v.Filter != "" {
+		right += cyanStyle.Render(v.Filter + "  ")
+	}
+	matches := v.matches()
+	if len(matches) > 0 {
+		right += cyanStyle.Render(fmt.Sprintf("%q %d/%d  ", v.Query, slices.Index(matches, v.Cursor)+1, len(matches)))
+	}
 	if active && v.Tab == tabResponseBody {
 		total := len(v.Lines)
 		if total > responseViewport {
@@ -352,6 +400,8 @@ func (v responseViewer) render(resp *request.Response, curl string, active bool,
 			line = lipgloss.NewStyle().Reverse(true).Render(line)
 		case i == v.Cursor:
 			line = cyanStyle.Render(line)
+		case slices.Contains(matches, i):
+			line = yellowStyle.Render(line)
 		}
 		lines = append(lines, line)
 	}
@@ -365,17 +415,46 @@ func (v responseViewer) render(resp *request.Response, curl string, active bool,
 			// longer than one viewport — found via a user report that they
 			// "lost" the J/K hint (it used to only show once content
 			// overflowed, easy to miss that it's there at all otherwise).
-			lines = append(lines, dimStyle.Render("J/K: move  g/G: top/bottom  v: visual  y: yank  w: save to file"))
+			lines = append(lines, dimStyle.Render("J/K: move  g/G: ends  v: select  y: yank  w: save  F: find  =: to variable"))
 		}
 	}
 
+	lines = append(lines, renderOutcome(v.Result, width)...)
+
 	if curl != "" {
-		lines = append(lines, "", curlHeadingLine(active, v.YankedCurl), strings.Repeat("─", max(width, 0)))
+		lines = append(lines, "", curlHeadingLine(active, v.YankedCurl, v.Shell), strings.Repeat("─", max(width, 0)))
 		for l := range strings.SplitSeq(curl, "\n") {
 			lines = append(lines, colorizeCurlLine(truncate(l, width)))
 		}
 	}
 
+	return lines
+}
+
+// renderOutcome lists test results and script output.
+func renderOutcome(result runner.Result, width int) []string {
+	var lines []string
+	section := func(title string) {
+		lines = append(lines, "", boldStyle.Render(title), strings.Repeat("─", max(width, 0)))
+	}
+	bad := lipgloss.NewStyle().Foreground(color5xx)
+	if len(result.Tests) > 0 {
+		section("TESTS")
+		for _, t := range result.Tests {
+			if t.Error == "" {
+				lines = append(lines, lipgloss.NewStyle().Foreground(color2xx).Render("pass ")+t.Name)
+			} else {
+				lines = append(lines, bad.Render("fail ")+t.Name, bad.Render("     "+t.Error))
+			}
+		}
+	}
+	if len(result.Console) > 0 || result.ScriptError != "" {
+		section("CONSOLE")
+		lines = append(lines, result.Console...)
+		if result.ScriptError != "" {
+			lines = append(lines, bad.Render(result.ScriptError))
+		}
+	}
 	return lines
 }
 

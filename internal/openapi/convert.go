@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -170,6 +171,12 @@ func (c *converter) operation(op *v3.Operation) *Operation {
 		ExternalDocs: convertExternalDocs(op.ExternalDocs),
 	}
 
+	if op.Extensions != nil {
+		for name, node := range op.Extensions.FromOldest() {
+			out.Extensions = append(out.Extensions, Extension{Name: name, Value: extensionText(node)})
+		}
+	}
+
 	if op.RequestBody != nil {
 		out.RequestBody = &RequestBody{
 			Description: op.RequestBody.Description,
@@ -301,6 +308,24 @@ func convertExamples(examples *orderedmap.Map[string, *base.Example]) []NamedExa
 		out = append(out, NamedExample{Name: name, Summary: e.Summary, Value: value})
 	}
 	return out
+}
+
+func extensionText(node *yaml.Node) string {
+	if node == nil {
+		return ""
+	}
+	if node.Kind == yaml.ScalarNode {
+		return node.Value
+	}
+	var value any
+	if err := node.Decode(&value); err != nil {
+		return ""
+	}
+	text, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	return string(text)
 }
 
 // convertSecurity keeps nil (not declared) distinct from empty (declared as

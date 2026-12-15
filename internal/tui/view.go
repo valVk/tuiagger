@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/request"
+	"github.com/valVK/tuiagger/internal/runner"
 )
 
 var (
@@ -99,6 +100,10 @@ func (m Model) View() string {
 		body = m.renderInfoPopup(contentHeight, m.Width)
 	case m.ShowSchemas:
 		body = m.Schemas.View(contentHeight, m.Width)
+	case m.ShowHistory:
+		body = m.History.View(contentHeight, m.Width)
+	case m.Mode == ModeManual && m.Manual.AuthForm.Active:
+		body = m.Manual.AuthForm.View(contentHeight, m.Width)
 	case m.Mode == ModeManual && m.Manual.ShowSaveDialog:
 		body = m.Manual.SaveDialog.View(contentHeight, m.Width)
 	case m.Mode == ModeRenameTag:
@@ -133,12 +138,18 @@ func (m Model) renderHeader() string {
 	}
 
 	right := ""
-	if name := m.activeEnvName(); name != "" {
+	if m.Settings.InsecureTLS {
+		right += lipgloss.NewStyle().Foreground(color5xx).Render("TLS not verified  ")
+	}
+	if m.Spec != nil && len(m.Spec.Problems) > 0 {
+		right += yellowStyle.Render(fmt.Sprintf("spec problems: %d  ", len(m.Spec.Problems)))
+	}
+	if name := runner.ActiveEnvironment(m.Store).Name; name != "" {
 		right += yellowStyle.Render("env: " + name + "  ")
 	}
 	if m.Spec != nil && len(m.Spec.Spec.Servers) > m.SelectedServer && m.SelectedServer >= 0 {
-		envVars, _ := loadEnvAndAuth(m.Store)
-		right += dimStyle.Render("server: ") + cyanStyle.Render(resolveBaseURL(m.Spec.Spec.Servers, m.SelectedServer, envVars))
+		env := runner.ActiveEnvironment(m.Store)
+		right += dimStyle.Render("server: ") + cyanStyle.Render(runner.ResolveBaseURL(m.Spec.Spec.Servers, m.SelectedServer, env.Vars))
 	}
 
 	// Header.tsx's Box has a default (4-sided) border, not just a bottom
@@ -156,21 +167,6 @@ func (m Model) renderHeader() string {
 	return style.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, avail, ".."))
 }
 
-// activeEnvName matches App.tsx's `envs.activeEnv?.name`, shown as a badge
-// in the header bar — reads Store directly rather than through the info
-// popup's environmentsPanelState, since the header needs it regardless of
-// whether the popup is even open.
-func (m Model) activeEnvName() string {
-	if m.Store == nil {
-		return ""
-	}
-	s := m.Store.LoadEnvironments()
-	if s.ActiveIndex < 0 || s.ActiveIndex >= len(s.Environments) {
-		return ""
-	}
-	return s.Environments[s.ActiveIndex].Name
-}
-
 func (m Model) renderStatusBar() string {
 	staticHints := []hint{{"q", "quit"}, {"i", "info"}, {"?", "help"}, {"Ctrl+r", "reload"}}
 
@@ -186,7 +182,7 @@ func (m Model) renderStatusBar() string {
 		// the same dead hint earlier this session; see HANDOFF.md).
 		dynamicHints = []hint{
 			{"p", "path"}, {"m", "method"}, {"e", "execute"},
-			{"s", "save"}, {"d", "delete"}, {"Esc", "cancel"},
+			{"s", "save"}, {"Esc", "cancel"}, {"a", "auth"}, {"P", "paste curl"}, {"d", "delete"},
 		}
 	case m.Mode == ModeRenameTag:
 		dynamicHints = []hint{{"Enter", "save"}, {"Esc", "cancel"}}
@@ -201,7 +197,7 @@ func (m Model) renderStatusBar() string {
 		}
 	default:
 		dynamicHints = []hint{
-			{"h/l", "panels"}, {"j/k", "navigate"}, {"f", "find"}, {"S", "schemas"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
+			{"h/l", "panels"}, {"j/k", "navigate"}, {"f", "find"}, {"S", "schemas"}, {"H", "history"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
 		}
 	}
 
@@ -215,8 +211,15 @@ func (m Model) renderStatusBar() string {
 		BorderStyle(lipgloss.NormalBorder()).
 		BorderForeground(inactiveBorderColor)
 
+	if m.Viewer.Prompt != promptNone {
+		return style.Render(ansi.Truncate(m.Viewer.promptView(), max(m.Width-4, 1), ""))
+	}
 	if m.Notice != "" {
 		return style.Render(yellowStyle.Render(truncate(m.Notice, max(m.Width-4, 4))))
+	}
+
+	if m.Loading {
+		return style.Render(cyanStyle.Render("Executing request...") + dimStyle.Render("  Esc: cancel"))
 	}
 
 	left := renderHints(staticHints)
@@ -250,7 +253,7 @@ func (m Model) renderRightPanel(height, width int) string {
 	item := m.selectedItem()
 	switch {
 	case m.Loading:
-		lines = []string{cyanStyle.Render("Executing request...")}
+		lines = []string{cyanStyle.Render("Executing request...") + dimStyle.Render("  Esc: cancel")}
 	case item == nil:
 		lines = []string{dimStyle.Render("Select an endpoint from the left panel (j/k to navigate)")}
 	case item.Type == ItemTag:
@@ -455,14 +458,14 @@ func paramPlaceholder(p openapi.Parameter) string {
 // — the viewer's interactive hints (position indicator, tab-toggle hint,
 // selection hint) only show in browse mode with the right panel focused.
 func (m Model) renderResponseBlock(width int) []string {
-	if m.Viewer.Response == nil {
+	if !m.viewerShown() {
 		return nil
 	}
 	// Matches the try-it-out response-viewer keys now being wired up in
 	// tryit.go (see its doc comment): the interactive hints (position
 	// indicator, v/y hint, \:toggle) show whenever those keys actually
 	// work, not just in browse mode.
-	active := m.Mode == ModeTryIt || (m.Mode == ModeBrowse && m.ActivePanel == PanelRight)
+	active := m.Mode != ModeBrowse || m.ActivePanel == PanelRight
 	return append([]string{""}, m.Viewer.View(active, width)...)
 }
 
@@ -472,7 +475,7 @@ func (m Model) renderResponseBlock(width int) []string {
 // one status code, and — matching the TS ternary exactly — only the
 // *active* tab gets its status color; inactive tabs render in the default
 // terminal foreground, not dimmed or status-colored.
-func renderResponseTabs(op *openapi.Operation, activeTab int, active bool) []string {
+func renderResponseTabs(op *openapi.Operation, activeTab int, active bool, accept string) []string {
 	codes := make([]string, len(op.Responses))
 	byCode := make(map[string]openapi.Response, len(op.Responses))
 	for i, r := range op.Responses {
@@ -504,11 +507,22 @@ func renderResponseTabs(op *openapi.Operation, activeTab int, active bool) []str
 	}
 
 	resp := byCode[codes[safeTab]]
-	desc := resp.Description
+	desc := " " + dimStyle.Render(resp.Description)
 	if len(resp.Content) > 0 {
-		desc += " (" + contentTypesOf(resp.Content) + ")"
+		types := sortedContentTypes(resp.Content)
+		for i, ct := range types {
+			if len(types) > 1 && ct == accept {
+				types[i] = cyanStyle.Render(ct)
+			} else {
+				types[i] = dimStyle.Render(ct)
+			}
+		}
+		desc += dimStyle.Render(" (") + strings.Join(types, dimStyle.Render(", ")) + dimStyle.Render(")")
+		if active && len(types) > 1 {
+			desc += dimStyle.Render(" A:next")
+		}
 	}
-	lines := []string{"", heading, tabLine.String(), " " + dimStyle.Render(desc)}
+	lines := []string{"", heading, tabLine.String(), desc}
 	for _, h := range resp.Headers {
 		line := " " + cyanStyle.Render(h.Name) + dimStyle.Render(" (header)")
 		if h.Schema != nil {
@@ -519,7 +533,10 @@ func renderResponseTabs(op *openapi.Operation, activeTab int, active bool) []str
 	for _, l := range resp.Links {
 		lines = append(lines, " "+dimStyle.Render("link "+l))
 	}
-	schema := firstSchema(resp.Content)
+	schema := resp.Content[accept].Schema
+	if schema == nil {
+		schema = firstSchema(resp.Content)
+	}
 	if schema != nil {
 		for l := range strings.SplitSeq(openapi.FormatSchema(schema, 0), "\n") {
 			lines = append(lines, " "+colorizeSchemaLine(l))
@@ -619,17 +636,6 @@ func truncate(s string, width int) string {
 		return ansi.Truncate(s, width, "")
 	}
 	return ansi.Truncate(s, width, "..")
-}
-
-func wrapLines(s string, width int) []string {
-	if width > 0 {
-		s = ansi.Wrap(s, width, "")
-	}
-	var lines []string
-	for l := range strings.SplitSeq(s, "\n") {
-		lines = append(lines, dimStyle.Render(l))
-	}
-	return lines
 }
 
 // clipLines cuts every line to the panel's width. A longer one would be

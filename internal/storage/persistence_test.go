@@ -403,9 +403,8 @@ func TestCollectionScopedVsCwdScopedPaths(t *testing.T) {
 	if got := scoped.overridesPath(); filepath.Dir(got) != collectionDir {
 		t.Errorf("expected overrides scoped to collection dir, got %q", got)
 	}
-	// Saved requests are never collection-scoped, even with a collection active.
-	if got := scoped.savedRequestsPath(); got != filepath.Join(cwd, ".tuiagger", "saved-requests.json") {
-		t.Errorf("expected saved-requests to stay cwd-scoped, got %q", got)
+	if got := scoped.savedRequestsPath(); filepath.Dir(got) != collectionDir {
+		t.Errorf("expected saved requests scoped to collection dir, got %q", got)
 	}
 
 	unscoped, err := NewStore("", cwd)
@@ -438,4 +437,51 @@ func TestStoresAreOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("rewritten file")
+}
+
+// Requests saved before they became collection-scoped stay reachable, and the
+// old file is left alone once the collection has its own.
+func TestSavedRequestsFallBackToLegacyFile(t *testing.T) {
+	cwd, dir := t.TempDir(), t.TempDir()
+	old, _ := NewStore("", cwd)
+	if _, err := old.AddSavedRequest(SavedRequest{Name: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := NewStore(dir, cwd)
+	if _, err := s.AddSavedRequest(SavedRequest{Name: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.LoadSavedRequests().Requests; len(got) != 2 {
+		t.Errorf("collection has %d requests, want 2", len(got))
+	}
+	if got := old.LoadSavedRequests().Requests; len(got) != 1 {
+		t.Errorf("legacy file has %d requests, want 1", len(got))
+	}
+}
+
+func TestHistoryIsBoundedNewestFirst(t *testing.T) {
+	s, _ := NewStore(t.TempDir(), t.TempDir())
+	for i := range maxHistory + 5 {
+		if err := s.AddHistory(HistoryEntry{Status: i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.LoadHistory().Entries
+	if len(got) != maxHistory || got[0].Status != maxHistory+4 {
+		t.Errorf("got %d entries, first %d", len(got), got[0].Status)
+	}
+}
+
+func TestUpdateEnvironment(t *testing.T) {
+	s, _ := NewStore(t.TempDir(), t.TempDir())
+	s.AddEnvironment("dev")
+	s.SetEnvironmentVariable(0, "a", "1")
+	ok, err := s.UpdateEnvironment("dev", map[string]string{"b": "2"}, []string{"a"})
+	vars := s.LoadEnvironments().Environments[0].Variables
+	if !ok || err != nil || len(vars) != 1 || vars["b"] != "2" {
+		t.Errorf("ok=%v err=%v vars=%v", ok, err, vars)
+	}
+	if ok, _ := s.UpdateEnvironment("prod", nil, nil); ok {
+		t.Error("unknown environment reported as updated")
+	}
 }
