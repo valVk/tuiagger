@@ -118,6 +118,7 @@ tuiagger/
 │       ├── lock.go                    # Lock between tuiagger processes (lock_unix.go, lock_windows.go)
 │       └── types.go                   # Override/saved-request/auth/env types
 ├── scripts/
+│   ├── bump.sh                        # Tags and pushes the next version (task bump:major, bump:minor, bump:patch)
 │   └── smoke_test.py                  # Unattended pty-driven smoke test (task smoke-auto)
 ├── go.mod
 ├── KEYBINDINGS.md                     # Every keyboard shortcut, for users
