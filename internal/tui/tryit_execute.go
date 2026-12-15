@@ -84,7 +84,7 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 	}
 
 	store := m.Store
-	return m.start(endpointItemID(ep), req, func() { saveOverride(store, ep, override) })
+	return m.start(endpointItemID(ep), req, func() error { return saveOverride(store, ep, override) })
 }
 
 // saveOverride stores an endpoint's override, or removes it when nothing is
@@ -94,9 +94,8 @@ func saveOverride(store *storage.Store, ep *openapi.ParsedEndpoint, override sto
 	if store == nil {
 		return nil
 	}
-	if isEmptyOverride(override) {
-		_, err := store.DeleteEndpointOverride(string(ep.Method), ep.Path)
-		return err
-	}
-	return store.SaveEndpointOverride(string(ep.Method), ep.Path, override)
+	return store.UpdateEndpointOverride(string(ep.Method), ep.Path, func(o *storage.EndpointOverride) bool {
+		*o = override
+		return !isEmptyOverride(override)
+	})
 }

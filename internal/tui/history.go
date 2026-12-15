@@ -24,8 +24,9 @@ const (
 	historyNone historyResult = iota
 	historyClosed
 	historyOpened
-	// historyChanged means Entries has to be saved.
-	historyChanged
+	// historyRemoved means the entry that was under the cursor has to be
+	// removed from the store.
+	historyRemoved
 )
 
 func (h historyState) Update(key string) (historyState, historyResult) {
@@ -49,7 +50,7 @@ func (h historyState) Update(key string) (historyState, historyResult) {
 		if len(h.Entries) > 0 {
 			h.Entries = append(h.Entries[:h.Cursor:h.Cursor], h.Entries[h.Cursor+1:]...)
 			h.Cursor = min(h.Cursor, max(len(h.Entries)-1, 0))
-			return h, historyChanged
+			return h, historyRemoved
 		}
 	}
 	return h, historyNone
@@ -108,6 +109,7 @@ func (m Model) enterHistory() Model {
 
 func (m Model) handleHistoryKey(key string) (tea.Model, tea.Cmd) {
 	var result historyResult
+	before := m.History
 	m.History, result = m.History.Update(key)
 	switch result {
 	case historyClosed:
@@ -115,11 +117,10 @@ func (m Model) handleHistoryKey(key string) (tea.Model, tea.Cmd) {
 	case historyOpened:
 		m.ShowHistory = false
 		return m.enterManual(newManualState().withRequest(m.History.Entries[m.History.Cursor].ManualRequestState)), nil
-	case historyChanged:
-		store := m.Store.LoadHistory()
-		store.Entries = m.History.Entries
-		if err := m.Store.SaveHistory(store); err != nil {
-			m.Notice = err.Error()
+	case historyRemoved:
+		if err := m.Store.RemoveHistory(before.Entries[before.Cursor]); err != nil {
+			m.History = before
+			m = m.reportSave(err)
 		}
 	}
 	return m, nil

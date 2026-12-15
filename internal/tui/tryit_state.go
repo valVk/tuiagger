@@ -283,7 +283,7 @@ func encodeForSchema(contentType string, value any, schema *openapi.Schema) stri
 // Body is never empty, so it still gets saved as before).
 func (m Model) exitTryIt() Model {
 	if ep := m.TryIt.Endpoint; ep != nil && m.Store != nil {
-		saveOverride(m.Store, ep, m.TryIt.override())
+		m = m.reportSave(saveOverride(m.Store, ep, m.TryIt.override()))
 	}
 	m.Mode = ModeBrowse
 	return m
@@ -336,7 +336,8 @@ func mergeCustomParams(headers, others []storage.CustomParameter) []storage.Cust
 
 func (m Model) resetOverride(ep *openapi.ParsedEndpoint) Model {
 	if m.Store != nil {
-		m.Store.DeleteEndpointOverride(string(ep.Method), ep.Path)
+		_, err := m.Store.DeleteEndpointOverride(string(ep.Method), ep.Path)
+		m = m.reportSave(err)
 	}
 	m.TryIt.ParamValues = map[string]string{}
 	m.TryIt.DisabledParams = map[string]bool{}

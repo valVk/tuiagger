@@ -193,7 +193,7 @@ func TestEnvironmentVarTableRendersViaFullView(t *testing.T) {
 	if err := m.Store.AddEnvironment("dev"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Store.SetEnvironmentVariable(0, "API_KEY", "topsecret"); err != nil {
+	if err := m.Store.SetEnvironmentVariable("dev", "API_KEY", "topsecret"); err != nil {
 		t.Fatal(err)
 	}
 	m = gotoInfoSection(m, infoEnvironments)

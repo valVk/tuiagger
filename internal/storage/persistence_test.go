@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,9 +81,7 @@ func TestOverridesAreAtomicSurvivesInterruptedWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Write a valid store first.
-	if err := s.SaveOverridesStore(OverridesStore{Version: "1.0", Endpoints: map[string]EndpointOverride{
-		"GET /x": {Params: map[string]string{}, CustomParams: []CustomParameter{}, DisabledParams: []string{}},
-	}}); err != nil {
+	if err := s.SaveEndpointOverride("GET", "/x", EndpointOverride{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -356,21 +355,21 @@ func TestEnvironmentCRUD(t *testing.T) {
 		t.Fatalf("expected two environments in insertion order, got %+v", envs)
 	}
 
-	if err := s.SetActiveEnvironment(1); err != nil {
+	if err := s.SetActiveEnvironment("prod"); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.LoadEnvironments().ActiveIndex; got != 1 {
 		t.Errorf("expected active index 1, got %d", got)
 	}
 
-	if err := s.SetEnvironmentVariable(1, "BASE_URL", "https://prod.example.com"); err != nil {
+	if err := s.SetEnvironmentVariable("prod", "BASE_URL", "https://prod.example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.LoadEnvironments().Environments[1].Variables["BASE_URL"]; got != "https://prod.example.com" {
 		t.Errorf("expected variable set, got %q", got)
 	}
 
-	if err := s.DeleteEnvironmentVariable(1, "BASE_URL"); err != nil {
+	if err := s.DeleteEnvironmentVariable("prod", "BASE_URL"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := s.LoadEnvironments().Environments[1].Variables["BASE_URL"]; ok {
@@ -380,7 +379,7 @@ func TestEnvironmentCRUD(t *testing.T) {
 	// Deleting the active environment (index 1, the last one) must clamp
 	// ActiveIndex back onto the remaining list, matching
 	// useEnvironments.ts's deleteEnvironment.
-	if err := s.DeleteEnvironment(1); err != nil {
+	if err := s.DeleteEnvironment("prod"); err != nil {
 		t.Fatal(err)
 	}
 	store := s.LoadEnvironments()
@@ -475,13 +474,13 @@ func TestHistoryIsBoundedNewestFirst(t *testing.T) {
 func TestUpdateEnvironment(t *testing.T) {
 	s, _ := NewStore(t.TempDir(), t.TempDir())
 	s.AddEnvironment("dev")
-	s.SetEnvironmentVariable(0, "a", "1")
-	ok, err := s.UpdateEnvironment("dev", map[string]string{"b": "2"}, []string{"a"})
+	s.SetEnvironmentVariable("dev", "a", "1")
+	err := s.UpdateEnvironment("dev", map[string]string{"b": "2"}, []string{"a"})
 	vars := s.LoadEnvironments().Environments[0].Variables
-	if !ok || err != nil || len(vars) != 1 || vars["b"] != "2" {
-		t.Errorf("ok=%v err=%v vars=%v", ok, err, vars)
+	if err != nil || len(vars) != 1 || vars["b"] != "2" {
+		t.Errorf("err=%v vars=%v", err, vars)
 	}
-	if ok, _ := s.UpdateEnvironment("prod", nil, nil); ok {
-		t.Error("unknown environment reported as updated")
+	if err := s.UpdateEnvironment("prod", nil, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown environment: %v", err)
 	}
 }

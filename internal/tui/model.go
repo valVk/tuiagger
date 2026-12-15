@@ -137,6 +137,14 @@ func (m Model) WithServices(client request.HTTPClient, store *storage.Store) Mod
 // refreshSavedRequests reloads saved requests/custom tags from disk and
 // recomputes AllTags/FlatList, matching useSavedRequests.ts's store-backed
 // getAllTags — called after any CRUD on saved requests or custom tags.
+// reportSave shows why something could not be stored.
+func (m Model) reportSave(err error) Model {
+	if err != nil {
+		m.Notice = err.Error()
+	}
+	return m
+}
+
 func (m Model) refreshSavedRequests() Model {
 	if m.Store == nil {
 		return m
@@ -226,6 +234,7 @@ type responseMsg struct {
 	owner    string // see viewerOwner; "" shows everywhere
 	seq      int    // see requestSeq; 0 is always current
 	result   *runner.Result
+	saveErr  error // from storing the endpoint's override before the run
 }
 
 // reloadMsg carries the result of a Ctrl+R reload, matching

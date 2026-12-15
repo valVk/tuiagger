@@ -160,16 +160,18 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !changed {
 		return m, cmd
 	}
+	var saveErr error
+	if m.Store != nil {
+		updated, saveErr = m.Store.UpdateSettings(m.Settings, updated)
+	}
 	m.Settings = updated
 	m.HTTPClient = request.ClientFor(updated)
 	m.Info.Settings.Status = ""
 	if err := request.CheckSettings(updated); err != nil {
 		m.Info.Settings.Status = "Requests will fail: " + err.Error()
 	}
-	if m.Store != nil {
-		if err := m.Store.SaveSettings(updated); err != nil {
-			m.Info.Settings.Status = err.Error()
-		}
+	if saveErr != nil {
+		m.Info.Settings.Status = saveErr.Error()
 	}
 	return m, cmd
 }

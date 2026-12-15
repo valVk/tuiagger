@@ -133,7 +133,9 @@ func (m Model) setCapture(path, variable string) Model {
 	extras := m.extras()
 	before := len(extras.Captures)
 	extras.Captures = extras.WithCapture(path, variable)
-	m = m.withExtras(extras)
+	if m = m.withExtras(extras); m.Notice != "" {
+		return m
+	}
 	if variable == "" {
 		if len(extras.Captures) < before {
 			m.Notice = path + " is no longer captured"
@@ -150,7 +152,7 @@ func (m Model) setCapture(path, variable string) Model {
 		m.Notice = "Rule saved, but no environment is active to store " + variable + " in (i, then Tab to ENVIRONMENTS)"
 		return m
 	}
-	if _, err := m.Store.UpdateEnvironment(env.Name, map[string]string{variable: value}, nil); err != nil {
+	if err := m.Store.UpdateEnvironment(env.Name, map[string]string{variable: value}, nil); err != nil {
 		m.Notice = err.Error()
 		return m
 	}
@@ -198,17 +200,12 @@ func (m Model) withExtras(extras storage.Extras) Model {
 		_, err = m.Store.UpdateSavedRequest(item.SavedRequest.ID, func(r *storage.SavedRequest) { r.Extras = extras })
 		m = m.refreshSavedRequests()
 	case ItemEndpoint:
-		var override storage.EndpointOverride
-		if o := m.Store.GetEndpointOverride(string(item.Endpoint.Method), item.Endpoint.Path); o != nil {
-			override = *o
-		}
-		override.Extras = extras
-		err = saveOverride(m.Store, item.Endpoint, override)
+		err = m.Store.UpdateEndpointOverride(string(item.Endpoint.Method), item.Endpoint.Path, func(o *storage.EndpointOverride) bool {
+			o.Extras = extras
+			return !isEmptyOverride(*o)
+		})
 	}
-	if err != nil {
-		m.Notice = err.Error()
-	}
-	return m
+	return m.reportSave(err)
 }
 
 // scriptEditedMsg carries a script back from the external editor.

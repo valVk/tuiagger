@@ -41,7 +41,7 @@ func loginModel(t *testing.T) (Model, *http.Request) {
 	t.Cleanup(srv.Close)
 	m := specModel(t, srv.Client(), strings.Replace(twoEndpoints, "SERVER", srv.URL, 1))
 	m.Store.AddEnvironment("dev")
-	m.Store.SetActiveEnvironment(0)
+	m.Store.SetActiveEnvironment("dev")
 	return step(m, "enter", "j", "l"), last
 }
 
@@ -68,7 +68,7 @@ func TestCaptureResponseValue(t *testing.T) {
 		t.Fatalf("not stored: %v, notice %q", vars(), m.Notice)
 	}
 	// The rule survives and runs on the next execution.
-	m.Store.SetEnvironmentVariable(0, "token", "stale")
+	m.Store.SetEnvironmentVariable("dev", "token", "stale")
 	m = press(m, runeKey('e'))
 	if vars()["token"] != "tok-1" || !strings.Contains(screen(m), "capture: {{token}} from $.token") && !strings.Contains(strings.Join(m.renderEndpointLines(m.selectedItem().Endpoint, true, 100), "\n"), "$.token") {
 		t.Errorf("rule not applied: %v", vars())
@@ -182,7 +182,7 @@ func TestManualAuthAndPathParamsAreSaved(t *testing.T) {
 	if m.Manual.Auth == nil || m.Manual.Auth.Type != storage.AuthBearer {
 		t.Fatalf("auth %+v", m.Manual.Auth)
 	}
-	m.Store.SetEnvironmentVariable(0, "tk", "secret")
+	m.Store.SetEnvironmentVariable("dev", "tk", "secret")
 	m = step(typeText(step(m, "p"), "/items/{id}"), "enter")
 	m.Manual.Params = []storage.CustomParameter{{ID: "1", Name: "id", Value: "a/b", In: "path", Enabled: true}}
 	m = press(m, runeKey('e'))

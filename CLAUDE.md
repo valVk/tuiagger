@@ -112,6 +112,7 @@ tuiagger/
 │   └── storage/
 │       ├── collection.go              # Collection name -> spec path resolution, creating collections
 │       ├── persistence.go             # Atomic file I/O for all stored data
+│       ├── lock.go                    # Lock between tuiagger processes (lock_unix.go, lock_windows.go)
 │       └── types.go                   # Override/saved-request/auth/env types
 ├── scripts/
 │   └── smoke_test.py                  # Unattended pty-driven smoke test (task smoke-auto)
@@ -396,6 +397,8 @@ An imported collection opens from its local copy, with relative servers and `$re
 ## Persistence
 
 All state is written to the collection directory (or `.tuiagger/` in cwd for non-collection loads). Writes are atomic (write to `.tmp` then rename) to avoid corruption.
+
+Several tuiagger processes can use a collection at once: every change is a load-change-write under an OS lock on the directory's `.lock` file (`storage.update`). Never load, change and save in separate steps. A save that can't get the lock within 2 seconds returns an error, which the UI must show. Environments are changed by name, not by position.
 
 ## Services / DI
 

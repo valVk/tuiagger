@@ -31,7 +31,8 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "y":
 			if m.Store != nil {
-				m.Store.DeleteCustomTag(m.TagDeleteConfirm)
+				_, err := m.Store.DeleteCustomTag(m.TagDeleteConfirm)
+				m = m.reportSave(err)
 			}
 			m.TagDeleteConfirm = ""
 			return m.refreshSavedRequests(), nil
@@ -59,7 +60,8 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.enterManualEdit(item.SavedRequest), nil
 		case key == "D" && item.Type == ItemSavedRequest:
 			if m.Store != nil {
-				m.Store.DeleteSavedRequest(item.SavedRequest.ID)
+				_, err := m.Store.DeleteSavedRequest(item.SavedRequest.ID)
+				m = m.reportSave(err)
 			}
 			return m.refreshSavedRequests(), nil
 		case item.Type == ItemEndpoint && item.Endpoint.Webhook && (key == "e" || key == "t"):

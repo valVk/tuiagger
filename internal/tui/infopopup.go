@@ -47,6 +47,7 @@ func newInfoPopupState(selectedServer int) infoPopupState {
 func (m Model) enterInfo() Model {
 	m.ShowInfo = true
 	m.Info = newInfoPopupState(m.SelectedServer)
+	m.Info.Environments = m.Info.Environments.reload(m.Store)
 	return m
 }
 
@@ -199,7 +200,7 @@ func (m Model) renderInfoPopup(height, width int) string {
 	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
 		section(infoAuth, m.Info.Auth.View(m.Spec, m.Store, m.Info.Section == infoAuth, inner))
 	}
-	section(infoEnvironments, m.Info.Environments.View(m.Store, m.Info.Section == infoEnvironments, inner))
+	section(infoEnvironments, m.Info.Environments.View(m.Info.Section == infoEnvironments, inner))
 	section(infoSettings, m.Info.Settings.View(m.Settings, m.Info.Section == infoSettings, inner))
 	if len(m.Spec.Problems) > 0 {
 		section(infoProblems, m.Info.Problems.View(m.Spec.Problems, m.Info.Section == infoProblems, inner))

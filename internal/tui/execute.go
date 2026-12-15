@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -13,7 +14,7 @@ import (
 // start runs req in the background, ignoring the key if another request is
 // still running. owner is the list item the response will belong to; before
 // is work to do off the UI goroutine first.
-func (m Model) start(owner string, req runner.Request, before func()) (Model, tea.Cmd) {
+func (m Model) start(owner string, req runner.Request, before func() error) (Model, tea.Cmd) {
 	if m.Loading {
 		return m, nil
 	}
@@ -24,12 +25,13 @@ func (m Model) start(owner string, req runner.Request, before func()) (Model, te
 	seq, client, store := m.requestSeq, m.HTTPClient, m.Store
 	return m, func() tea.Msg {
 		defer cancel()
+		var saveErr error
 		if before != nil {
-			before()
+			saveErr = before()
 		}
 		req.Credentials = runner.Credentials(store)
 		result := runner.Run(ctx, client, runner.ActiveEnvironment(store), req)
-		return responseMsg{response: result.Response, curl: result.Curl, owner: owner, seq: seq, result: &result}
+		return responseMsg{response: result.Response, curl: result.Curl, owner: owner, seq: seq, result: &result, saveErr: saveErr}
 	}
 }
 
@@ -53,9 +55,9 @@ func (m Model) applyResponse(msg responseMsg) (Model, tea.Cmd) {
 	m.Loading = false
 	m.cancelRequest = nil
 	if msg.result != nil && m.Store != nil {
-		err := msg.result.ApplyEnvironment(m.Store)
-		if historyErr := m.Store.AddHistory(msg.result.History); err == nil {
-			err = historyErr
+		err := cmp.Or(msg.saveErr, msg.result.ApplyEnvironment(m.Store), m.Store.AddHistory(msg.result.History))
+		if m.ShowInfo {
+			m.Info.Environments = m.Info.Environments.reload(m.Store)
 		}
 		if err != nil {
 			m.Notice = "Request done, but: " + err.Error()

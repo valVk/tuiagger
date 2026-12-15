@@ -137,7 +137,9 @@ inventing a different one per case.
 
 9. **Persistence keeps the atomic-write discipline** (write to `.tmp` then
    rename) for every stored file — overrides, saved requests, auth,
-   environments.
+   environments, history, settings. Change them only through
+   `storage.update`, which holds the lock shared with other processes for
+   the whole load-change-write, and show the returned error.
 
 10. **Write the `Update` unit test before wiring the real `tea.Program`.**
     Since `Update` is a pure function, test it directly:

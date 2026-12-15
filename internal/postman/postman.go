@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -540,24 +539,5 @@ func (c *Collection) Merge(store *storage.Store) (int, error) {
 	if len(c.Variables) == 0 {
 		return added, nil
 	}
-	return added, MergeEnvironment(store, storage.Environment{Name: c.Name, Variables: c.Variables})
-}
-
-// MergeEnvironment adds env to the store, or its variables to the
-// environment of that name. It becomes active if no other one is.
-func MergeEnvironment(store *storage.Store, env storage.Environment) error {
-	envs := store.LoadEnvironments()
-	i := slices.IndexFunc(envs.Environments, func(e storage.Environment) bool { return e.Name == env.Name })
-	if i < 0 {
-		i = len(envs.Environments)
-		envs.Environments = append(envs.Environments, storage.Environment{Name: env.Name})
-	}
-	if envs.Environments[i].Variables == nil {
-		envs.Environments[i].Variables = map[string]string{}
-	}
-	maps.Copy(envs.Environments[i].Variables, env.Variables)
-	if envs.ActiveIndex < 0 || envs.ActiveIndex >= len(envs.Environments) {
-		envs.ActiveIndex = i
-	}
-	return store.SaveEnvironments(envs)
+	return added, store.MergeEnvironment(storage.Environment{Name: c.Name, Variables: c.Variables})
 }

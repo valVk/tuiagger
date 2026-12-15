@@ -159,8 +159,7 @@ func (r Result) ApplyEnvironment(store *storage.Store) error {
 		return nil
 	}
 	if r.EnvName != "" && store != nil {
-		found, err := store.UpdateEnvironment(r.EnvName, r.Set, r.Unset)
-		if err != nil || found {
+		if err := store.UpdateEnvironment(r.EnvName, r.Set, r.Unset); !errors.Is(err, storage.ErrNotFound) {
 			return err
 		}
 	}

@@ -113,6 +113,11 @@ func CreateCollection(name string, spec []byte, origin string, replace bool) (*C
 		return nil, err
 	}
 	dir := filepath.Join(base, name)
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if old := findSpecFile(dir); old != "" {
 		if !replace {
 			return nil, ErrCollectionExists
@@ -125,7 +130,7 @@ func CreateCollection(name string, spec []byte, origin string, replace bool) (*C
 	if strings.HasPrefix(strings.TrimSpace(string(spec)), "{") {
 		file = "openapi.json"
 	}
-	if err := SaveSpec(filepath.Join(dir, file), spec); err != nil {
+	if err := atomicWrite(filepath.Join(dir, file), spec); err != nil {
 		return nil, err
 	}
 	info := filepath.Join(dir, collectionFile)
@@ -140,7 +145,14 @@ func CreateCollection(name string, spec []byte, origin string, replace bool) (*C
 }
 
 // SaveSpec atomically replaces a collection's local copy of its spec.
-func SaveSpec(path string, spec []byte) error { return atomicWrite(path, spec) }
+func SaveSpec(path string, spec []byte) error {
+	unlock, err := lockDir(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return atomicWrite(path, spec)
+}
 
 // validateCollectionName accepts only names ResolveCollection would look up
 // as a collection rather than open as a path.

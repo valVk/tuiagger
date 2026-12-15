@@ -162,7 +162,7 @@ func importPostmanEnvironment(name string, data []byte, stdout io.Writer) error 
 	if err != nil {
 		return err
 	}
-	if err := postman.MergeEnvironment(store, env); err != nil {
+	if err := store.MergeEnvironment(env); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "Imported environment %q with %d variables into %s\n", request.Printable(env.Name), len(env.Variables), name)

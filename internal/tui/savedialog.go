@@ -169,7 +169,8 @@ func (m Model) handleSaveDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // saveManualRequest persists the in-progress manual draft, matching
 // App.tsx's handleManualSaveFromDialog: creates the tag first if it's new,
-// then adds or updates the SavedRequest, then returns to browse.
+// then adds or updates the SavedRequest, then returns to browse. If that
+// fails, the dialog stays open so the draft isn't lost.
 func (m Model) saveManualRequest(name, tag string) Model {
 	manual := m.Manual
 	if m.Store == nil {
@@ -177,15 +178,24 @@ func (m Model) saveManualRequest(name, tag string) Model {
 	}
 
 	if tag != "default" && !slices.Contains(m.Spec.Tags, tag) {
-		m.Store.AddCustomTag(storage.CustomTag{Name: tag})
+		if err := m.Store.AddCustomTag(storage.CustomTag{Name: tag}); err != nil {
+			return m.reportSave(err)
+		}
 	}
 
+	var updated *storage.SavedRequest
+	var err error
 	if manual.EditingRequest != nil {
-		m.Store.UpdateSavedRequest(manual.EditingRequest.ID, func(r *storage.SavedRequest) {
+		updated, err = m.Store.UpdateSavedRequest(manual.EditingRequest.ID, func(r *storage.SavedRequest) {
 			r.ManualRequestState, r.Name, r.Tag = manual.request(), name, tag
 		})
-	} else {
-		m.Store.AddSavedRequest(storage.SavedRequest{ManualRequestState: manual.request(), Name: name, Tag: tag})
+	}
+	// Also when another tuiagger deleted the request being edited.
+	if updated == nil && err == nil {
+		_, err = m.Store.AddSavedRequest(storage.SavedRequest{ManualRequestState: manual.request(), Name: name, Tag: tag})
+	}
+	if err != nil {
+		return m.reportSave(err)
 	}
 
 	return m.exitManual().refreshSavedRequests()

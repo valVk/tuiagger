@@ -125,7 +125,9 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "d":
 		if m.Manual.EditingRequest != nil && m.Store != nil {
-			m.Store.DeleteSavedRequest(m.Manual.EditingRequest.ID)
+			if _, err := m.Store.DeleteSavedRequest(m.Manual.EditingRequest.ID); err != nil {
+				return m.reportSave(err), nil
+			}
 			return m.exitManual().refreshSavedRequests(), nil
 		}
 		return m, nil
