@@ -108,6 +108,9 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.TryIt.DisabledParams[name] = true
 			}
+		} else if idx := m.TryIt.ParamCursor - len(params); idx < len(custom) {
+			custom[idx].Enabled = !custom[idx].Enabled
+			m.TryIt.CustomParams = mergeCustomParams(headerParams, custom)
 		}
 		return m, nil
 	case "x":

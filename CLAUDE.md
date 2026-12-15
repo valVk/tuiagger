@@ -58,6 +58,7 @@ tuiagger/
 │   │   ├── responseviewer.go          # Response body + tests/console + curl viewer (visual select/yank)
 │   │   ├── viewerkeys.go              # Viewer keys shared by all modes: find/filter, captures, scripts
 │   │   ├── history.go                 # History overlay (H)
+│   │   ├── collections.go             # Collections: details, auth, variables, server, new/rename, import prompt
 │   │   ├── authform.go                # Manual builder: per-request auth form (a)
 │   │   ├── curlpaste.go               # Manual builder: request from a curl command (P)
 │   │   ├── markdown.go                # Markdown/HTML descriptions -> styled, wrapped lines
@@ -78,10 +79,9 @@ tuiagger/
 │   │   └── bodyformat.go              # Encode/WireEncode — JSON/form-urlencoded/XML body serialization
 │   ├── jsonpath/
 │   │   └── jsonpath.go                # $.a[0].b lookup, path of a line in indented JSON
-│   ├── postman/
-│   │   └── postman.go                 # Postman collection / environment import
 │   ├── runner/
 │   │   ├── runner.go                  # Runs one request: env, auth, scripts, captures, history entry (no TUI)
+│   │   ├── fetch.go                   # Fetches and parses a spec to import
 │   │   ├── script.go                  # goja sandbox: limits, host functions
 │   │   └── prelude.js                 # pm.* API on top of the host functions
 │   ├── openapi/
@@ -111,12 +111,14 @@ tuiagger/
 │   │   └── client.go                  # HTTPClient interface, client from settings (proxy, TLS, timeout)
 │   └── storage/
 │       ├── collection.go              # Collection name -> spec path resolution, creating collections
+│       ├── collections.go             # Collections of a project: CRUD, importing their specs
 │       ├── persistence.go             # Atomic file I/O for all stored data
 │       ├── lock.go                    # Lock between tuiagger processes (lock_unix.go, lock_windows.go)
 │       └── types.go                   # Override/saved-request/auth/env types
 ├── scripts/
 │   └── smoke_test.py                  # Unattended pty-driven smoke test (task smoke-auto)
 ├── go.mod
+├── KEYBINDINGS.md                     # Every keyboard shortcut, for users
 └── CLAUDE.md
 ```
 
@@ -160,6 +162,8 @@ tuiagger/
 
 ## Keyboard Shortcuts
 
+`KEYBINDINGS.md` is the full user-facing list; update it, this section and `help.go` together.
+
 ```
 Global:
   q             - Quit
@@ -181,8 +185,18 @@ Left Panel:
   g / G         - First / last item
   c / x         - Collapse / expand all tags
   f             - Find endpoints (every word must match; Enter keeps the filter, Esc clears it)
+  N             - New empty collection
   R             - Rename tag (custom tags only)
   D             - Delete tag, with confirm if non-empty (custom tags only)
+
+Collections (a collection selected in the left panel):
+  I             - Add OpenAPI specs: paths or URLs separated by spaces (anywhere in browse)
+  a             - Edit the collection's auth
+  V             - Edit its variables in $EDITOR, one key=value per line
+  s             - Next server of its spec
+  Ctrl+r        - Update its spec from the source
+  R / D         - Rename / delete it with its spec and requests (asks first); also on its folders
+  m             - New request in it
 
 Right Panel (browse):
   j / k         - Scroll content
@@ -191,7 +205,7 @@ Right Panel (browse):
   e             - Quick execute (reuses saved overrides)
   m             - Open manual request builder
   E             - Edit selected saved request
-  D             - Delete selected saved request
+  D             - Delete selected saved request (asks first)
   P             - New manual request from the curl command in the clipboard
   \             - Toggle request / response tab
   /             - Cycle response status tabs
@@ -246,7 +260,7 @@ Info Panel (i):
 Environments:
   n             - New environment
   e             - Edit variables
-  x             - Delete environment
+  x             - Delete environment (asks first)
   i             - Add / edit variable
   Esc           - Back to environment list
 
@@ -257,7 +271,7 @@ Manual Request (m):
   P             - Replace the draft with the curl command in the clipboard
   e             - Execute request
   s             - Save request (opens name/tag dialog)
-  d             - Delete request (only while editing a saved request via 'E')
+  D             - Delete request, asks first (only while editing a saved request via 'E')
   Esc           - Close (discards an unsaved draft)
   k (at first PARAMETERS row) - Focus the HEADERS section
   j (past last PARAMETERS row, write methods only) - Focus the BODY section
@@ -310,13 +324,22 @@ Save Dialog (s):
 
 ### Captures and scripts
 - `=` in the response viewer stores a JSON value in the active environment after every run of that request
-- Scripts are JavaScript with a Postman-compatible subset: `pm.environment` / `pm.variables` / `pm.request` (mutable before sending) / `pm.response` / `pm.test` / `pm.expect` / `console.log`. `pm.globals` and `pm.collectionVariables` are the active environment. No `pm.sendRequest`, no `require`
+- Scripts are JavaScript with a `pm` object: `pm.environment` / `pm.variables` / `pm.request` (mutable before sending) / `pm.response` / `pm.test` / `pm.expect` / `console.log`.
 - Order: pre-request script, interpolation, request, captures, post-response script. A failing pre-request script stops the request
 - Scripts have 2 seconds and no file or network access, and can't add file references to a body
 - Both belong to the endpoint's override or the saved request; results show under TESTS and CONSOLE
 
+### Collections in a project
+- One project (`~/.tuiagger/<name>`) holds a main spec plus any number of collections (`storage.Collection`, in `saved-requests.json`). Each has its own OpenAPI spec (`specs/<id>.spec`; none for one created with `N`), auth, variables, selected server and saved requests
+- `CollectionID` on `ParsedEndpoint`, `ManualRequestState` and `CustomTag` links them to a collection, "" is the main spec. Overrides of a collection's endpoints are keyed by `storage.CollectionPath`
+- Auth order: the request's own, its collection's, the global one (main spec's schemes and the info panel's credentials). `none` ends the search. Operations with `security: []` don't get the collection's auth. A collection's auth is never copied into requests or history
+- Global credentials only go to the main API's selected server, resolved without collection variables
+- Variables: the active environment wins over the collection's. Captures and scripts write to the active environment, or to the collection if none is active (`runner.StoreVariables`)
+- Importing the same source again replaces the spec and nothing else
+- All stored formats are our own; there is no compatibility with other tools to keep
+
 ### Credentials and other hosts
-- A request with an absolute URL to a host other than the selected server doesn't get the spec's credentials; give it its own auth (`a`)
+- A request with an absolute URL to a host other than the selected server doesn't get the spec's credentials; give it or its collection its own auth (`a`)
 
 ### Settings
 - Per collection, in the info panel: timeout, redirects, proxy, TLS verification, CA certificate, client certificate
@@ -357,7 +380,7 @@ Save Dialog (s):
 ```bash
 tuiagger <collection>                                      # ~/.tuiagger/<collection>/
 tuiagger <spec-path-or-url>                                # local file or URL
-tuiagger import <name> <file-or-url> [--force]             # save a spec or Postman export as a collection
+tuiagger import <name> <file-or-url>... [--force]          # save a spec, add further ones as collections
 tuiagger init <name>                                       # create an empty collection
 tuiagger run <collection> [filter] [--env <name>] [--bail] # run saved requests, exit 1 on failure
 tuiagger validate <collection-or-spec>                     # list spec problems, exit 1 if any
@@ -380,7 +403,8 @@ Stored in `~/.tuiagger/<name>/`. Each directory holds an OpenAPI spec plus per-c
 ├── openapi.json          # the spec
 ├── collection.json       # where it was imported from (tuiagger import)
 ├── overrides.json        # saved try-it-out parameter values
-├── saved-requests.json   # manual requests
+├── saved-requests.json   # manual requests and collections
+├── specs/                # the collections' specs
 ├── auth.json             # auth credentials
 ├── environments.json     # named environment variable sets
 ├── history.json          # last 100 executed requests, without stored credentials
@@ -392,7 +416,7 @@ tuiagger import MyAPI https://example.com/openapi.json   # or copy a spec into t
 tuiagger MyAPI
 ```
 
-An imported collection opens from its local copy, with relative servers and `$ref`s resolved against the source; `Ctrl+r` downloads it again. `--force` replaces only the spec (the old one is kept as `*.bak`). A Postman collection can also be imported into an existing collection: its requests are added, folders become tags, its variables an environment. Files it uploads have to be chosen again by hand, on purpose.
+An imported collection opens from its local copy, with relative servers and `$ref`s resolved against the source; `Ctrl+r` downloads it again. `--force` replaces only the spec (the old one is kept as `*.bak`). Further specs can be added at any time, see "Collections in a project".
 
 ## Persistence
 
@@ -425,8 +449,11 @@ https://petstore3.swagger.io/api/v3/openapi.json
 - Body scaffolding from schema
 - External editor (`$EDITOR`) for request bodies
 - Local persistence per collection
-- Request history, captures, pre/post scripts, curl and Postman import, headless runs
+- Request history, captures, pre/post scripts, curl import, several specs per project, headless runs
 - Spec linting
+
+**Planned:**
+- Postman import and export as a separate module (`internal/postman`): it converts between Postman's collection / environment files and our own `storage` types. Only the CLI and the import prompt call it; `storage`, `runner`, scripts and stored formats must not know about Postman
 
 **Out of Scope:**
 - WebSocket / streaming responses

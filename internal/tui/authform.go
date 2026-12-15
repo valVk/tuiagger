@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -10,10 +11,13 @@ import (
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
-// authFormState edits a manual request's own authentication. The type row
+// authFormState edits a manual request's or a collection's own
+// authentication. The type row
 // is followed by that type's text fields.
 type authFormState struct {
 	Active bool
+	Title  string // "" for a request's auth
+	Hint   string
 	// Types are the RequestAuth types plus "inherit" and one entry per spec
 	// scheme, as "scheme: name".
 	Types  []string
@@ -180,9 +184,14 @@ func (f authFormState) View(height, width int) string {
 	if f.Types[f.Type] == storage.AuthAPIKey {
 		row("Sent in", choice(apiKeyLocations[f.In]))
 	}
+	hint := f.Hint
+	if hint == "" {
+		hint = "inherit: use the collection's auth, or the spec's"
+	}
 	content := strings.Join([]string{
-		lipgloss.NewStyle().Bold(true).Foreground(activeBorderColor).Width(56).Align(lipgloss.Center).Render("REQUEST AUTH"),
+		lipgloss.NewStyle().Bold(true).Foreground(activeBorderColor).Width(56).Align(lipgloss.Center).Render(cmp.Or(f.Title, "REQUEST AUTH")),
 		"", strings.Join(lines, "\n"), "",
+		dimStyle.Render(hint),
 		dimStyle.Render("{{variables}} can be used in every field"),
 		dimStyle.Render("Tab: next field  ←/→: choose  Enter: save  Esc: cancel"),
 	}, "\n")

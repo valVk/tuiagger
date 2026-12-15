@@ -23,6 +23,7 @@ Usage:
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import select
@@ -150,6 +151,14 @@ def setup_fake_home(tmp_home: str) -> None:
     collection_dir = os.path.join(tmp_home, ".tuiagger", "PetStore")
     os.makedirs(collection_dir, exist_ok=True)
     shutil.copy(PETSTORE_SPEC, os.path.join(collection_dir, "petstore.json"))
+    for name in ("Shop", "Pay"):
+        with open(os.path.join(tmp_home, name.lower() + ".json"), "w") as f:
+            json.dump({
+                "openapi": "3.0.3",
+                "info": {"title": name, "version": "1"},
+                "servers": [{"url": "https://example.com"}],
+                "paths": {"/ping": {"get": {"responses": {"200": {"description": "ok"}}}}},
+            }, f)
 
 
 Step = tuple[str, str, str]  # (description, keys-to-send, pattern-to-expect)
@@ -175,6 +184,12 @@ STEPS: list[Step] = [
     ("Esc closes the info popup", "\x1b", SPEC_TITLE),
     ("H opens the history", "H", r"no requests executed yet"),
     ("Esc closes the history", "\x1b", SPEC_TITLE),
+    ("I asks for OpenAPI specs", "I", r"ADD OPENAPI SPECS"),
+    ("several paths can be typed", "~/shop.json ~/pay.json", r"pay\.json"),
+    ("Enter adds both as collections", "\r", r"COLLECTION Shop(?:.|\n)*Added Shop.*Added Pay"),
+    ("a opens the collection's own auth", "a", r"AUTH OF Shop"),
+    ("right picks the next type", "\x1b[C", r"none"),
+    ("Enter saves the collection's auth", "\r", r"auth: none"),
     ("? opens the help cheatsheet", "?", r"KEYBOARD SHORTCUTS"),
     ("? closes the help cheatsheet", "?", SPEC_TITLE),
 ]

@@ -27,9 +27,9 @@ Usage:
   tuiagger <collection>           Load from ~/.tuiagger/<collection>/
   tuiagger <spec-path-or-url>     Load from file path or URL
 
-  tuiagger import <name> <file-or-url> [--force]
-      Save a spec as a collection; Ctrl+r then updates it from there.
-      Also takes Postman collection and environment exports.
+  tuiagger import <name> <file-or-url>... [--force]
+      Save a spec as a project; Ctrl+r then updates it from there. More specs
+      are added to the project as collections, now or later.
   tuiagger init <name>            Create an empty collection
   tuiagger run <collection> [filter] [--env <name>] [--bail]
       Run the saved requests whose name, tag or path contains filter.

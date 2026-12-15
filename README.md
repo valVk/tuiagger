@@ -19,8 +19,9 @@ A terminal-based UI for viewing and interacting with OpenAPI/Swagger documentati
 - **Environments** — named variable sets (`dev`, `staging`, `prod`) with `{{variable}}` interpolation
 - **Faker interpolation** — generate realistic test data with `{{faker.internet.email()}}` syntax
 - **Auth support** — configure Bearer token, Basic auth, or API key in the info panel
-- **Captures and scripts** — store response values in variables with one key, or run Postman-compatible `pm.*` scripts before and after a request
-- **Import** — OpenAPI specs by URL, Postman collections and environments, curl commands
+- **Captures and scripts** — store response values in variables with one key, or run JavaScript (`pm.*`) before and after a request
+- **Several APIs in one project** — add further OpenAPI specs, each with its own auth, variables and server
+- **Import** — OpenAPI specs from files and URLs, curl commands
 - **Headless runs** — `tuiagger run` executes saved requests and their tests, for CI
 - **History** — the last 100 requests, reopenable in the builder
 - **Connection settings** — timeout, proxy, custom CA, client certificate, redirects
@@ -108,14 +109,27 @@ The spec is kept locally, so the collection opens offline. `Ctrl+R` downloads it
 
 Saved manual requests, try-it-out overrides, history, settings, and auth/environment config are stored per-collection as JSON files alongside the spec (writes are atomic — write-to-`.tmp`-then-rename — so a killed process mid-write can't corrupt them).
 
-### Postman
+### Several APIs in one project
 
 ```bash
-tuiagger import Shop ./Shop.postman_collection.json
-tuiagger import Shop ./staging.postman_environment.json
+tuiagger import Shop ./shop.yaml ./payments.yaml    # the first spec of a new project is its main one
+tuiagger import Shop https://example.com/mail.json  # add one later
 ```
 
-Folders become tags, collection variables an environment. Importing into an existing collection adds the requests to it. Files to upload have to be chosen again: the import never picks files from your disk. OAuth 1, Digest, Hawk and AWS signatures are not supported.
+Every further spec becomes a collection with its own endpoints, auth, variables, server and saved requests. Inside the app, `I` asks for files or URLs at any time, and `N` creates an empty collection. They are listed below the main API's tags:
+
+| Key | Action |
+|-----|--------|
+| `a` | Edit the collection's auth |
+| `V` | Edit its variables in `$EDITOR` |
+| `s` | Next server of its spec |
+| `Ctrl+R` | Update its spec from where it was imported |
+| `R` / `D` | Rename / delete the collection |
+| `m` | New request in it |
+
+A request uses its own auth, else its collection's, else the global one from the info panel (`i`). Global credentials are only sent to the main API's server. Collection variables apply unless the active environment has the same ones.
+
+Importing the same file or URL again updates the spec and keeps everything else. The "get token" form for OAuth is only available for global auth; a collection takes a token as its `bearer` auth.
 
 ### Captures
 
@@ -134,11 +148,11 @@ pm.test('is created', () => pm.response.to.have.status(201));
 pm.environment.set('orderId', pm.response.json().id);
 ```
 
-Supported: `pm.environment`, `pm.variables`, `pm.request`, `pm.response`, `pm.test`, `pm.expect` and `console.log`. `pm.sendRequest` and `require` are not. Scripts can't access files or the network and are stopped after 2 seconds.
+Available: `pm.environment`, `pm.variables`, `pm.request`, `pm.response`, `pm.test`, `pm.expect` and `console.log`. Scripts can't access files or the network and are stopped after 2 seconds.
 
 ### Headless runs
 
-`tuiagger run <collection> [filter] [--env <name>] [--bail]` runs the saved requests in order. Variables set on the way are passed on but not saved. The exit code is 1 if a request fails, a test fails, or a request without tests returns status 400 or higher.
+`tuiagger run <collection> [filter] [--env <name>] [--bail]` runs the saved requests in order, collection by collection; the filter matches collection, tag and request names. Variables set on the way are passed on but not saved. The exit code is 1 if a request fails, a test fails, or a request without tests returns status 400 or higher.
 
 ### Relative server URLs
 
@@ -150,7 +164,7 @@ In a `multipart/form-data` body, write `field=@path/to/file`; for binary bodies,
 
 ## Keyboard Shortcuts
 
-Press `?` inside tuiagger to open the full interactive cheatsheet — it always reflects exactly what's implemented, so treat it as the definitive reference over this table if the two ever disagree.
+Press `?` inside tuiagger to open the full interactive cheatsheet — it always reflects exactly what's implemented, so treat it as the definitive reference over this table if the two ever disagree. [KEYBINDINGS.md](KEYBINDINGS.md) lists every key, including those of dialogs and overlays.
 
 ### Global
 
@@ -181,6 +195,7 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `g` / `G` | First / last item |
 | `c` / `x` | Collapse / expand all tags |
 | `f` | Find endpoints (`Enter` keeps the filter, `Esc` clears it) |
+| `N` | New empty collection |
 | `R` | Rename tag (custom tags only) |
 | `D` | Delete tag, with confirm if non-empty (custom tags only) |
 
@@ -194,8 +209,9 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `e` | Quick execute (reuses saved overrides) — works from either panel |
 | `m` | Open manual request builder |
 | `E` | Edit selected saved request |
-| `D` | Delete selected saved request |
+| `D` | Delete selected saved request (asks first) |
 | `P` | New request from the curl command in the clipboard |
+| `I` | Add OpenAPI specs as collections |
 | `\` | Toggle request / response tab |
 | `/` | Cycle response status tabs |
 | `A` | Cycle the response content type sent as `Accept` (also in try-it-out) |
@@ -261,7 +277,7 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 |-----|--------|
 | `n` | New environment |
 | `e` | Edit variables |
-| `x` | Delete environment |
+| `x` | Delete environment (asks first) |
 | `i` | Add / edit variable |
 | `Esc` | Back to environment list |
 
@@ -275,7 +291,7 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `P` | Replace the draft with the curl command in the clipboard |
 | `e` | Execute request |
 | `s` | Save request (opens name/tag dialog) |
-| `d` | Delete request (only while editing a saved request via `E`) |
+| `D` | Delete request, asks first (only while editing a saved request via `E`) |
 | `Esc` | Close (discards an unsaved draft) |
 | `k` (at first PARAMETERS row) | Focus the HEADERS section |
 | `j` (past last param, write methods only) | Focus the BODY section |

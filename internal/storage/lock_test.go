@@ -44,6 +44,9 @@ func TestConcurrentProcessesLoseNothing(t *testing.T) {
 	if got := len(s.LoadSavedRequests().Requests); got != want {
 		t.Errorf("%d of %d saved requests left", got, want)
 	}
+	if got := len(s.LoadSavedRequests().Collections); got != want {
+		t.Errorf("%d of %d collections left", got, want)
+	}
 	if got := len(s.LoadEnvironments().Environments[0].Variables); got != want {
 		t.Errorf("%d of %d variables left", got, want)
 	}
@@ -60,10 +63,15 @@ func writeRepeatedly(t *testing.T, dir, writer string) {
 	for i := range writesPerWriter {
 		name := fmt.Sprintf("w%s_%d", writer, i)
 		_, err := s.AddSavedRequest(SavedRequest{Name: name})
-		if err := errors.Join(err, s.SetEnvironmentVariable("dev", name, "1"), s.AddHistory(HistoryEntry{URL: name})); err != nil {
+		if err := errors.Join(err, s.SetEnvironmentVariable("dev", name, "1"), s.AddHistory(HistoryEntry{URL: name}), importCollection(s, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+func importCollection(s *Store, name string) error {
+	_, _, err := s.ImportCollection(name, "/specs/"+name, []byte("{}"))
+	return err
 }
 
 func TestSaveFailsWhileLocked(t *testing.T) {

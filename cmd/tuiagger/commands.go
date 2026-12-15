@@ -9,12 +9,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/valVK/tuiagger/internal/openapi"
-	"github.com/valVK/tuiagger/internal/postman"
 	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
@@ -71,105 +69,65 @@ func parseArgs(args []string, flags map[string]bool) (positional []string, value
 	return positional, values, nil
 }
 
+// importCommand saves one or more specs. The first one of a new project is
+// its main spec; all others become collections in it.
 func importCommand(args []string, stdout, stderr io.Writer) error {
 	positional, flags, err := parseArgs(args, map[string]bool{"--force": false})
 	if err != nil {
 		return err
 	}
-	if len(positional) != 2 {
-		return errors.New("usage: tuiagger import <name> <file-or-url> [--force]")
+	if len(positional) < 2 {
+		return errors.New("usage: tuiagger import <name> <file-or-url>... [--force]")
 	}
-	name, source := positional[0], positional[1]
+	name, sources := positional[0], positional[1:]
 	_, force := flags["--force"]
-
-	data, err := openapi.Load(source)
-	if err != nil {
-		return err
-	}
-	switch postman.Detect(data) {
-	case postman.CollectionFile:
-		return importPostmanCollection(name, data, stdout, stderr)
-	case postman.EnvironmentFile:
-		return importPostmanEnvironment(name, data, stdout)
+	if force && len(sources) > 1 {
+		return errors.New("--force replaces the main spec, so it takes only one")
 	}
 
-	// A file may move, but relative $refs need to know where it was.
-	if !strings.Contains(source, "://") {
-		if source, err = filepath.Abs(source); err != nil {
-			return err
+	// Nothing is stored unless every spec can be read.
+	specs := make([]*openapi.ParsedSpec, len(sources))
+	contents := make([][]byte, len(sources))
+	for i := range sources {
+		if sources[i], contents[i], specs[i], err = runner.FetchSpec(sources[i]); err != nil {
+			return fmt.Errorf("nothing imported: %w", err)
 		}
 	}
-	parsed, err := openapi.Parse(data, source)
-	if err != nil {
-		return fmt.Errorf("not imported: %w", err)
-	}
-	if _, err := storage.CreateCollection(name, data, source, force); err != nil {
-		if errors.Is(err, storage.ErrCollectionExists) {
-			return fmt.Errorf("collection %s already exists; --force replaces its spec and keeps everything else", name)
+
+	existing, _ := storage.ResolveCollection(name)
+	isNew := existing == nil || collectionDir(existing) == ""
+	for i, parsed := range specs {
+		what := ""
+		switch {
+		case i == 0 && (isNew || force):
+			if _, err := storage.CreateCollection(name, contents[i], sources[i], force); err != nil {
+				return err
+			}
+		case !isNew && existing.Origin == sources[i]:
+			return fmt.Errorf("%s is the main spec of %s already; --force updates it and keeps everything else", sources[i], name)
+		default:
+			store, err := openStore(name)
+			if err != nil {
+				return err
+			}
+			c, updated, err := store.ImportCollection(runner.SpecTitle(parsed), sources[i], contents[i])
+			if err != nil {
+				return err
+			}
+			what = " as collection " + request.Printable(c.Name)
+			if updated {
+				what = " into the existing collection " + request.Printable(c.Name)
+			}
 		}
-		return err
-	}
-	fmt.Fprintf(stdout, "Imported %s %s: %d operations\n", parsed.Spec.Info.Title, parsed.Spec.Info.Version, len(parsed.Endpoints))
-	if len(parsed.Problems) > 0 {
-		fmt.Fprintf(stdout, "The spec has %d problems, see: tuiagger validate %s\n", len(parsed.Problems), name)
+		fmt.Fprintf(stdout, "Imported %s %s%s: %d operations\n", request.Printable(parsed.Spec.Info.Title), request.Printable(parsed.Spec.Info.Version), what, len(parsed.Endpoints))
+		if len(parsed.Problems) > 0 {
+			fmt.Fprintf(stdout, "The spec has %d problems, see: tuiagger validate %s\n", len(parsed.Problems), sources[i])
+		}
 	}
 	fmt.Fprintf(stdout, "Open it with: tuiagger %s\n", name)
 	return nil
 }
 
-func importPostmanCollection(name string, data []byte, stdout, stderr io.Writer) error {
-	imported, err := postman.ParseCollection(data)
-	if err != nil {
-		return err
-	}
-	// Requests can be added to an API's collection as well as to a new one.
-	_, err = storage.CreateCollection(name, openapi.Minimal(cmp.Or(imported.Name, name), "1.0", ""), "", false)
-	if err != nil && !errors.Is(err, storage.ErrCollectionExists) {
-		return err
-	}
-	store, err := openStore(name)
-	if err != nil {
-		return err
-	}
-	added, err := imported.Merge(store)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "Imported %d requests from %s", added, request.Printable(imported.Name))
-	if skipped := len(imported.Requests) - added; skipped > 0 {
-		fmt.Fprintf(stdout, ", %d were already there", skipped)
-	}
-	fmt.Fprintln(stdout)
-	if n := len(imported.Variables); n > 0 {
-		fmt.Fprintf(stdout, "%d variables are in the environment %q\n", n, request.Printable(imported.Name))
-	}
-	if imported.Scripts > 0 {
-		fmt.Fprintf(stdout, "%d requests run scripts; read them (< and >) if you don't trust the collection\n", imported.Scripts)
-	}
-	for _, warning := range imported.Warnings {
-		fmt.Fprintln(stderr, "Warning:", request.Printable(warning))
-	}
-	fmt.Fprintf(stdout, "Open it with: tuiagger %s\n", name)
-	return nil
-}
-
-func importPostmanEnvironment(name string, data []byte, stdout io.Writer) error {
-	env, err := postman.ParseEnvironment(data)
-	if err != nil {
-		return err
-	}
-	store, err := openStore(name)
-	if err != nil {
-		return err
-	}
-	if err := store.MergeEnvironment(env); err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "Imported environment %q with %d variables into %s\n", request.Printable(env.Name), len(env.Variables), name)
-	return nil
-}
-
-// openStore opens the data files of an existing named collection.
 func openStore(name string) (*storage.Store, error) {
 	collection, err := storage.ResolveCollection(name)
 	if err != nil {
@@ -226,18 +184,39 @@ func validateCommand(args []string, stdout, stderr io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("usage: tuiagger validate <collection-or-spec>")
 	}
-	_, parsed, ok := loadCollection(args[0], stderr)
+	project, parsed, ok := loadCollection(args[0], stderr)
 	if !ok {
 		return errReported
 	}
-	for _, problem := range parsed.Problems {
-		fmt.Fprintln(stdout, request.Printable(problem))
+	problems, operations := 0, 0
+	check := func(prefix string, spec *openapi.ParsedSpec) {
+		for _, problem := range spec.Problems {
+			fmt.Fprintln(stdout, request.Printable(prefix+problem))
+		}
+		problems += len(spec.Problems)
+		operations += len(spec.Endpoints)
 	}
-	if len(parsed.Problems) > 0 {
-		fmt.Fprintf(stderr, "%d problems\n", len(parsed.Problems))
+	check("", parsed)
+	if dir := collectionDir(project); dir != "" {
+		store, err := storage.NewStore(dir, "")
+		if err != nil {
+			return err
+		}
+		for _, c := range store.LoadSavedRequests().Collections {
+			spec, err := runner.LoadSpec(store, c)
+			if err != nil {
+				return fmt.Errorf("collection %s: %w", request.Printable(c.Name), err)
+			}
+			if spec != nil {
+				check(c.Name+": ", spec)
+			}
+		}
+	}
+	if problems > 0 {
+		fmt.Fprintf(stderr, "%d problems\n", problems)
 		return errReported
 	}
-	fmt.Fprintf(stdout, "No problems in %d operations\n", len(parsed.Endpoints))
+	fmt.Fprintf(stdout, "No problems in %d operations\n", operations)
 	return nil
 }
 
@@ -262,8 +241,26 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	if len(positional) == 2 {
 		filter = strings.ToLower(positional[1])
 	}
-	requests := slices.DeleteFunc(store.LoadSavedRequests().Requests, func(r storage.SavedRequest) bool {
-		return !strings.Contains(strings.ToLower(r.Tag+"\n"+r.Name+"\n"+r.Method+" "+r.Path), filter)
+	saved := store.LoadSavedRequests()
+	collections := map[string]*storage.Collection{}
+	specs := map[string]*openapi.ParsedSpec{}
+	order := map[string]int{} // ungrouped requests come first
+	for i := range saved.Collections {
+		c := &saved.Collections[i]
+		collections[c.ID], order[c.ID] = c, i+1
+		if specs[c.ID], err = runner.LoadSpec(store, *c); err != nil {
+			return fmt.Errorf("collection %s: %w", request.Printable(c.Name), err)
+		}
+	}
+	requests := slices.DeleteFunc(saved.Requests, func(r storage.SavedRequest) bool {
+		text := r.Tag + "\n" + r.Name + "\n" + r.Method + " " + r.Path
+		if c := collections[r.CollectionID]; c != nil {
+			text += "\n" + c.Name
+		}
+		return !strings.Contains(strings.ToLower(text), filter)
+	})
+	slices.SortStableFunc(requests, func(a, b storage.SavedRequest) int {
+		return cmp.Compare(order[a.CollectionID], order[b.CollectionID])
 	})
 	if len(requests) == 0 {
 		return errors.New("no saved requests to run")
@@ -292,16 +289,39 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	credentials := runner.Credentials(store)
 	_, bail := flags["--bail"]
 	failed, done := 0, 0
+	heading := ""
 	for _, saved := range requests {
 		if ctx.Err() != nil || (bail && failed > 0) {
 			break
 		}
-		result := runner.Run(ctx, client, env, runner.FromSaved(saved.Name, saved.ManualRequestState, parsed.Spec, 0, credentials))
+		spec, server := parsed.Spec, 0
+		collection := collections[saved.CollectionID]
+		if own := specs[saved.CollectionID]; own != nil {
+			spec, server = own.Spec, collection.Server
+		}
+		req := runner.FromSaved(saved.Name, saved.ManualRequestState, spec, server, credentials)
+		if req.Collection = collection; collection != nil {
+			req.Global = runner.GlobalOf(parsed.Spec, 0)
+		}
+		if saved.CollectionID != heading {
+			heading = saved.CollectionID
+			fmt.Fprintf(stdout, "\n%s\n", request.Printable(req.Collection.Name))
+		}
+		result := runner.Run(ctx, client, env, req)
+		// As in the app: without an environment, changes stay within the
+		// collection.
+		target := vars
+		if c := req.Collection; c != nil && env.Name == "" {
+			if c.Variables == nil {
+				c.Variables = map[string]string{}
+			}
+			target = c.Variables
+		}
 		for key, value := range result.Set {
-			vars[key] = value
+			target[key] = value
 		}
 		for _, key := range result.Unset {
-			delete(vars, key)
+			delete(target, key)
 		}
 		done++
 		if result.Failed() {

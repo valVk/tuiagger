@@ -30,9 +30,30 @@ type ManualRequestState struct {
 	ContentType string `json:"bodyType"`
 	// PathParams fill {name} placeholders in Path.
 	PathParams []KeyValuePair `json:"pathParams,omitempty"`
-	// Auth is nil to use the spec's own security.
+	// CollectionID is the Collection the request belongs to, or "".
+	CollectionID string `json:"collectionId,omitempty"`
+	// Auth is nil to use the collection's, or else the spec's own security.
 	Auth *RequestAuth `json:"auth,omitempty"`
 	Extras
+}
+
+// Collection is an API spec added to a project next to its main one, with
+// its own authentication, variables and saved requests. Without a spec it is
+// just a group of saved requests. Folders are the spec's tags and custom
+// ones; requests outside of any have the tag "".
+type Collection struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Spec is the local copy's path in the project directory, or "".
+	Spec string `json:"spec,omitempty"`
+	// Source is the path or URL the spec is updated from.
+	Source string `json:"source,omitempty"`
+	// Server is the index of the selected server.
+	Server int `json:"server,omitempty"`
+	// Auth is nil to use the project's global credentials.
+	Auth *RequestAuth `json:"auth,omitempty"`
+	// Variables apply unless the active environment has the same ones.
+	Variables map[string]string `json:"variables,omitempty"`
 }
 
 // Kinds of RequestAuth.
@@ -44,8 +65,8 @@ const (
 	AuthSchemes = "schemes"
 )
 
-// RequestAuth is one request's own authentication, replacing what the spec
-// would apply.
+// RequestAuth is a request's or collection's own authentication, replacing
+// what the spec would apply.
 type RequestAuth struct {
 	Type string `json:"type"`
 	// Value is the token, "user:password" or the key, depending on Type.
@@ -132,12 +153,17 @@ type SavedRequest struct {
 type CustomTag struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	// CollectionID makes the tag a folder of that collection.
+	CollectionID string `json:"collectionId,omitempty"`
 }
 
 type SavedRequestsStore struct {
 	Version    string         `json:"version"`
 	Requests   []SavedRequest `json:"requests"`
 	CustomTags []CustomTag    `json:"customTags"`
+	// Collections share the file with their requests, so that both change
+	// together.
+	Collections []Collection `json:"collections,omitempty"`
 }
 
 // CustomParameter is a user-added parameter not present in the spec.

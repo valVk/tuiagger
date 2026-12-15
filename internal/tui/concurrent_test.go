@@ -18,7 +18,7 @@ func TestEnvironmentKeysActOnWhatIsShown(t *testing.T) {
 	if err := m.Store.DeleteEnvironment("dev"); err != nil {
 		t.Fatal(err)
 	}
-	m = step(m, "x")
+	m = step(m, "x", "y")
 	if envs := m.Store.LoadEnvironments().Environments; len(envs) != 1 || envs[0].Name != "prod" {
 		t.Fatalf("deleted the wrong environment: %+v", envs)
 	}

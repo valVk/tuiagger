@@ -67,7 +67,7 @@ func step(m Model, keys ...string) Model {
 func TestNewCollapsesAllTagsInitially(t *testing.T) {
 	m := New(loadTestSpec(t), "")
 	for _, tag := range m.AllTags {
-		if m.ExpandedTags[tag] {
+		if m.ExpandedTags[listGroup{Tag: tag}] {
 			t.Errorf("expected tag %q to start collapsed", tag)
 		}
 	}
@@ -118,7 +118,7 @@ func TestToggleTagCollapsesAndExpands(t *testing.T) {
 	initialLen := len(m.FlatList)
 
 	m = step(m, "enter") // expand the first (selected, collapsed by default) tag row
-	if !m.ExpandedTags[firstTag] {
+	if !m.ExpandedTags[listGroup{Tag: firstTag}] {
 		t.Errorf("expected tag %q to expand", firstTag)
 	}
 	if len(m.FlatList) <= initialLen {
@@ -126,7 +126,7 @@ func TestToggleTagCollapsesAndExpands(t *testing.T) {
 	}
 
 	m = step(m, "enter") // collapse it back
-	if m.ExpandedTags[firstTag] {
+	if m.ExpandedTags[listGroup{Tag: firstTag}] {
 		t.Errorf("expected tag %q to re-collapse", firstTag)
 	}
 	if len(m.FlatList) != initialLen {

@@ -81,6 +81,11 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
+	if m.Info.Environments.Deleting != "" {
+		m.Info.Environments = m.Info.Environments.UpdateDeleteKey(msg.String(), m.Store)
+		return m, nil
+	}
+
 	if m.Info.Settings.Editing {
 		return m.handleSettingsKey(msg)
 	}

@@ -7,6 +7,7 @@ package tui
 
 import (
 	"context"
+	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/openapi"
@@ -29,6 +30,7 @@ const (
 	ModeTryIt
 	ModeManual
 	ModeRenameTag
+	ModeCollectionPrompt // see collectionPromptState
 )
 
 type Model struct {
@@ -39,10 +41,15 @@ type Model struct {
 	AllTags            []string
 	EndpointsByTag     map[string][]openapi.ParsedEndpoint
 	SavedRequests      []storage.SavedRequest
-	SavedRequestsByTag map[string][]storage.SavedRequest
+	SavedRequestsByTag map[listGroup][]storage.SavedRequest
 	CustomTags         []storage.CustomTag
-	ExpandedTags       map[string]bool
-	FlatList           []FlatListItem
+	ExpandedTags       map[listGroup]bool
+	Collections        []storage.Collection
+	Folders            map[string][]string // by collection id
+	// Specs are the collections' loaded specs, by collection id. Spec is
+	// the project's main one.
+	Specs    map[string]collectionSpec
+	FlatList []FlatListItem
 
 	ActivePanel ActivePanel
 	LeftIndex   int
@@ -53,7 +60,9 @@ type Model struct {
 	TryIt            tryItState
 	Manual           manualState
 	RenameTag        renameTagState
-	TagDeleteConfirm string // custom tag name pending 'D' confirmation, "" = none
+	DeleteConfirm    *FlatListItem // what 'D' was pressed on, until it is confirmed
+	CollectionPrompt collectionPromptState
+	CollectionAuth   collectionAuthState
 
 	Loading bool
 	Viewer  responseViewer
@@ -115,7 +124,7 @@ func New(spec *openapi.ParsedSpec, collectionName string) Model {
 		CollectionName: collectionName,
 		AllTags:        spec.Tags,
 		EndpointsByTag: endpointsByTag,
-		ExpandedTags:   make(map[string]bool, len(spec.Tags)),
+		ExpandedTags:   make(map[listGroup]bool, len(spec.Tags)),
 		ActivePanel:    PanelLeft,
 		Accept:         map[string]string{},
 	}
@@ -154,15 +163,49 @@ func (m Model) refreshSavedRequests() Model {
 	m.CustomTags = store.CustomTags
 	m.SavedRequestsByTag = groupByTag(store.Requests)
 	m.AllTags = computeAllTags(m.Spec.Tags, store.CustomTags, store.Requests)
+	m.Collections = store.Collections
+	m = m.loadSpecs()
+	m.Folders = computeFolders(m.Specs, store.CustomTags, store.Requests)
+	selected := m.selectedItem()
 	m = m.rebuildFlatList()
 	m.LeftIndex = m.safeLeftIndex()
+	// Another tuiagger may have added or removed rows above.
+	if selected != nil {
+		if i := slices.IndexFunc(m.FlatList, func(item FlatListItem) bool { return item.ID == selected.ID && item.group() == selected.group() }); i >= 0 {
+			m.LeftIndex = i
+		}
+	}
 	return m
 }
 
-func groupByTag(reqs []storage.SavedRequest) map[string][]storage.SavedRequest {
-	out := map[string][]storage.SavedRequest{}
-	for i := range reqs {
-		out[reqs[i].Tag] = append(out[reqs[i].Tag], reqs[i])
+func groupByTag(reqs []storage.SavedRequest) map[listGroup][]storage.SavedRequest {
+	out := map[listGroup][]storage.SavedRequest{}
+	for _, r := range reqs {
+		group := listGroup{r.CollectionID, r.Tag}
+		out[group] = append(out[group], r)
+	}
+	return out
+}
+
+// computeFolders lists the folders of each collection, by its id: its
+// spec's tags, then custom ones.
+func computeFolders(specs map[string]collectionSpec, customTags []storage.CustomTag, reqs []storage.SavedRequest) map[string][]string {
+	out := map[string][]string{}
+	add := func(collectionID, folder string) {
+		if collectionID != "" && folder != "" && !slices.Contains(out[collectionID], folder) {
+			out[collectionID] = append(out[collectionID], folder)
+		}
+	}
+	for id, spec := range specs {
+		if spec.ParsedSpec != nil {
+			out[id] = slices.Clone(spec.Tags)
+		}
+	}
+	for _, t := range customTags {
+		add(t.CollectionID, t.Name)
+	}
+	for _, r := range reqs {
+		add(r.CollectionID, r.Tag)
 	}
 	return out
 }
@@ -182,10 +225,14 @@ func computeAllTags(specTags []string, customTags []storage.CustomTag, reqs []st
 		add(t)
 	}
 	for _, t := range customTags {
-		add(t.Name)
+		if t.CollectionID == "" {
+			add(t.Name)
+		}
 	}
 	for _, r := range reqs {
-		add(r.Tag)
+		if r.CollectionID == "" {
+			add(r.Tag)
+		}
 	}
 	return out
 }
@@ -196,7 +243,7 @@ func computeAllTags(specTags []string, customTags []storage.CustomTag, reqs []st
 func (m Model) isEditingText() bool {
 	return m.TryIt.EditingPath || m.TryIt.ParamEditing || m.TryIt.EditingBody ||
 		m.Manual.EditingPath || m.Manual.ParamEditing || m.Manual.EditingBody ||
-		m.Manual.ShowSaveDialog || m.Mode == ModeRenameTag ||
+		m.Manual.ShowSaveDialog || m.Mode == ModeRenameTag || m.Mode == ModeCollectionPrompt || m.CollectionAuth.Form.Active ||
 		m.Search.Typing || (m.ShowSchemas && m.Schemas.Filtering) ||
 		m.Viewer.Prompt != promptNone || m.Manual.AuthForm.Active || m.Info.Settings.Editing ||
 		m.Info.Auth.Editing || m.Info.Auth.Form.Active || m.Info.Environments.InsertingVar || m.Info.Environments.AddingEnv
@@ -204,7 +251,7 @@ func (m Model) isEditingText() bool {
 
 func (m Model) isCustomTag(name string) bool {
 	for _, t := range m.CustomTags {
-		if t.Name == name {
+		if t.CollectionID == "" && t.Name == name {
 			return true
 		}
 	}
@@ -292,6 +339,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.Notice = "Could not save response: " + msg.err.Error()
 		}
 		return m, nil
+	case collectionsImportedMsg:
+		return m.applyImport(msg), nil
+	case variablesEditedMsg:
+		return m.applyEditedVariables(msg), nil
 	case oauthTokenMsg:
 		return m.applyOAuthToken(msg), nil
 	case reloadMsg:
@@ -379,11 +430,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.ShowHistory {
 		return m.handleHistoryKey(key)
 	}
+	if m.CollectionAuth.Form.Active {
+		return m.handleCollectionAuthKey(msg)
+	}
 	if m.Search.Typing {
 		return m.handleSearchKey(msg)
 	}
 	if m.Viewer.Prompt != promptNone {
 		return m.handleViewerPromptKey(msg)
+	}
+	if m.DeleteConfirm != nil {
+		return m.handleDeleteConfirmKey(key), nil
 	}
 	if m.Loading && !m.isEditingText() {
 		switch key {
@@ -404,6 +461,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleManualKey(msg)
 	case ModeRenameTag:
 		return m.handleRenameTagKey(msg)
+	case ModeCollectionPrompt:
+		return m.handleCollectionPromptKey(msg)
 	case ModeTryIt:
 		return m.handleTryItKey(msg)
 	default:
@@ -456,11 +515,13 @@ func (m Model) rightPanelLineCount(rightWidth, inner int) int {
 	}
 	switch item.Type {
 	case ItemTag:
-		return len(m.renderTagLines(item.TagName, inner))
+		return len(m.renderTagLines(item.group(), inner))
 	case ItemEndpoint:
 		return len(m.renderEndpointLines(item.Endpoint, m.ActivePanel == PanelRight, inner))
 	case ItemSavedRequest:
 		return len(m.renderSavedRequestLines(item.SavedRequest, inner))
+	case ItemCollection:
+		return len(m.renderCollectionLines(item.Collection, inner))
 	}
 	return 0
 }

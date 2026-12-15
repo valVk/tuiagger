@@ -59,37 +59,44 @@ func (m Model) handleLeftPanelKey(key string) (tea.Model, tea.Cmd) {
 		m.ResponseTab = 0
 		return m, nil
 	case "enter":
-		if item := m.selectedItem(); item != nil && item.Type == ItemTag {
-			m.toggleTag(item.TagName)
+		if item := m.selectedItem(); item != nil && (item.Type == ItemTag || item.Type == ItemCollection) {
+			m.toggleTag(item.group())
 		}
 		return m, nil
+	case "N":
+		return m.enterCollectionPrompt(promptNewCollection, "", ""), nil
 	case "c":
-		m.ExpandedTags = make(map[string]bool)
+		m.ExpandedTags = make(map[listGroup]bool)
 		m = m.rebuildFlatList()
 		m.LeftIndex = 0
 		return m, nil
 	case "x":
-		m.ExpandedTags = allExpanded(m.AllTags)
+		m.ExpandedTags = m.listContent().allExpanded()
 		m = m.rebuildFlatList()
 		return m, nil
 	}
 	return m, nil
 }
 
-func (m *Model) toggleTag(tagName string) {
-	next := make(map[string]bool, len(m.ExpandedTags))
-	maps.Copy(next, m.ExpandedTags)
-	next[tagName] = !next[tagName]
+func (m *Model) toggleTag(group listGroup) {
+	next := maps.Clone(m.ExpandedTags)
+	next[group] = !next[group]
 	m.ExpandedTags = next
 	*m = m.rebuildFlatList()
 }
 
-func allExpanded(tags []string) map[string]bool {
-	m := make(map[string]bool, len(tags))
-	for _, t := range tags {
-		m[t] = true
+func (c listContent) allExpanded() map[listGroup]bool {
+	out := map[listGroup]bool{}
+	for _, tag := range c.Tags {
+		out[listGroup{Tag: tag}] = true
 	}
-	return m
+	for _, collection := range c.Collections {
+		out[listGroup{CollectionID: collection.ID}] = true
+		for _, folder := range c.Folders[collection.ID] {
+			out[listGroup{collection.ID, folder}] = true
+		}
+	}
+	return out
 }
 
 // renderLeftPanel is the left panel's View — matches LeftPanel.tsx: a
@@ -181,35 +188,55 @@ func (m Model) renderLeftPanel(height, width int) string {
 // saved override exists for that endpoint (path/method/body/params), and
 // highlight the path (not the whole row) when selected.
 func (m Model) renderListRow(item FlatListItem, selected bool, width int) string {
-	if item.Type == ItemTag {
+	if item.Type == ItemTag || item.Type == ItemCollection {
 		arrow := "▶"
-		if m.ExpandedTags[item.TagName] {
+		// A search result shows every match, whatever is expanded.
+		if m.ExpandedTags[item.group()] || m.Search.Query != "" {
 			arrow = "▼"
 		}
-		count := len(m.EndpointsByTag[item.TagName]) + len(m.SavedRequestsByTag[item.TagName])
+		count := len(m.SavedRequestsByTag[item.group()])
+		indent, name := "", item.TagName
 		style := boldStyle
+		switch {
+		case item.Type == ItemCollection:
+			count = m.collectionSize(item.CollectionID)
+			name = "◆ " + item.Collection.Name
+			style = yellowStyle.Bold(true)
+		case item.CollectionID != "":
+			indent = "  "
+			count += len(m.Specs[item.CollectionID].endpoints[item.TagName])
+		default:
+			count += len(m.EndpointsByTag[item.TagName])
+		}
 		if selected {
 			style = style.Foreground(lipgloss.Color("6")).Reverse(true)
 		}
-		return style.Render(truncate(arrow+" "+item.TagName, width)) + dimStyle.Render(fmt.Sprintf(" (%d)", count))
+		return indent + style.Render(truncate(arrow+" "+name, max(width-len(indent)-6, 4))) + dimStyle.Render(fmt.Sprintf(" (%d)", count))
 	}
 
 	if item.Type == ItemSavedRequest {
 		sr := item.SavedRequest
 		method := padRight(strings.ToUpper(sr.Method), 6)
 		methodStyle := lipgloss.NewStyle().Foreground(MethodColor(sr.Method)).Bold(true)
-		name := truncate(sr.Name+"*", max(width-9, 4))
+		indent := "  "
+		if item.CollectionID != "" && item.TagName != "" {
+			indent = "    "
+		}
+		name := truncate(sr.Name+"*", max(width-len(indent)-7, 4))
 		nameStyle := lipgloss.NewStyle()
 		if selected {
 			nameStyle = nameStyle.Reverse(true).Foreground(lipgloss.Color("6"))
 		}
-		return "  " + methodStyle.Render(method) + " " + nameStyle.Render(name)
+		return indent + methodStyle.Render(method) + " " + nameStyle.Render(name)
 	}
 
 	ep := item.Endpoint
 	cursor := "  "
-	if m.Store != nil && m.Store.GetEndpointOverride(string(ep.Method), ep.Path) != nil {
-		cursor = "~ "
+	if item.CollectionID != "" {
+		cursor = "    "
+	}
+	if m.Store != nil && m.Store.GetEndpointOverride(string(ep.Method), overridePath(ep)) != nil {
+		cursor = cursor[2:] + "~ "
 	}
 	method := padRight(strings.ToUpper(string(ep.Method)), 6)
 	methodStyle := lipgloss.NewStyle().Foreground(MethodColor(string(ep.Method))).Bold(true)

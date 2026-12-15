@@ -51,7 +51,7 @@ func TestHelpSectionsMatchClaudeMdForManualRequest(t *testing.T) {
 	for _, e := range section.entries {
 		keys[e.keys] = true
 	}
-	for _, want := range []string{"p", "m", "a", "P", "e", "s", "d", "Esc"} {
+	for _, want := range []string{"p", "m", "a", "P", "e", "s", "D", "Esc"} {
 		if !keys[want] {
 			t.Errorf("expected MANUAL REQUEST section to document %q (matches CLAUDE.md's Manual Request table)", want)
 		}

@@ -9,7 +9,7 @@ import (
 // handleManualKey follows useManualPanelKeyboard.ts's actual dispatch order
 // exactly: editingPath, then editingBody, then header/params insert modes,
 // then headersFocused (swallows everything, HeadersSection's own useInput
-// handles it), then bodyTabFocused, then the top-level m/p/e/s/d/Esc
+// handles it), then bodyTabFocused, then the top-level m/p/e/s/D/Esc
 // bindings, then — falling through all of the above — PARAMETERS is the
 // default focus.
 func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -94,7 +94,7 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Top-level actions work regardless of focus, matching
 	// useManualPanelKeyboard.ts's 'm'/'p' bindings and useAppKeyboard.ts's
-	// 'e'/'s'/'d'/Esc handlers for manual mode.
+	// 'e'/'s'/Esc handlers for manual mode.
 	switch key {
 	case "esc":
 		return m.exitManual(), nil
@@ -121,14 +121,11 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.editScriptCmd(key)
 	case "s":
 		m.Manual.ShowSaveDialog = true
-		m.Manual.SaveDialog = newSaveDialogState(m.AllTags, m.Manual.EditingRequest)
+		m.Manual.SaveDialog = newSaveDialogState(m.saveTargets(), m.Manual)
 		return m, nil
-	case "d":
-		if m.Manual.EditingRequest != nil && m.Store != nil {
-			if _, err := m.Store.DeleteSavedRequest(m.Manual.EditingRequest.ID); err != nil {
-				return m.reportSave(err), nil
-			}
-			return m.exitManual().refreshSavedRequests(), nil
+	case "D":
+		if m.Manual.EditingRequest != nil {
+			return m.confirmDeleteRequest(m.Manual.EditingRequest), nil
 		}
 		return m, nil
 	}
@@ -155,6 +152,12 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "i":
 		return m.enterManualParamEdit(params), nil
+	case "d":
+		if m.Manual.ParamCursor < len(params) {
+			params[m.Manual.ParamCursor].Enabled = !params[m.Manual.ParamCursor].Enabled
+			m.Manual.Params = mergeCustomParams(headerParams, params)
+		}
+		return m, nil
 	case "x":
 		if m.Manual.ParamCursor < len(params) {
 			idx := m.Manual.ParamCursor

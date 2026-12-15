@@ -7,41 +7,58 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
 // saveDialogState backs the 's' overlay in manual-request mode, matching
 // ManualSaveDialog.tsx: a name field and a tag picker that cycles existing
-// tags or drops into free-text entry for a brand-new one.
+// tags or drops into free-text entry for a brand-new one. If there are
+// collections, one can be picked, and the tags are then its folders.
 type saveDialogState struct {
 	NameInput textinput.Model
-	Tags      []string // "default" always leads, matching TS
+	Targets   []saveTarget
+	Target    int
 	TagIndex  int
 
 	NewTagMode  bool
 	NewTagInput textinput.Model
 
-	Focus string // "name" | "tag" | "newTag"
+	Focus string // "name" | "collection" | "tag" | "newTag"
 }
 
-func newSaveDialogState(availableTags []string, editing *storage.SavedRequest) saveDialogState {
-	tags := availableTags
+// saveTarget is a collection, or none, with the tags to choose from.
+type saveTarget struct {
+	CollectionID string
+	Name         string
+	Tags         []string
+}
+
+// saveTargets lists where a request can be saved; no collection leads.
+func (m Model) saveTargets() []saveTarget {
+	tags := m.AllTags
 	if !slices.Contains(tags, "default") {
 		tags = append([]string{"default"}, tags...)
 	}
+	targets := []saveTarget{{Name: "(none)", Tags: tags}}
+	for _, c := range m.Collections {
+		targets = append(targets, saveTarget{c.ID, c.Name, append([]string{""}, m.Folders[c.ID]...)})
+	}
+	return targets
+}
 
+func newSaveDialogState(targets []saveTarget, draft manualState) saveDialogState {
+	target := max(slices.IndexFunc(targets, func(t saveTarget) bool { return t.CollectionID == draft.CollectionID }), 0)
+	tags := targets[target].Tags
 	name := textinput.New()
 	name.Placeholder = "request name"
 	name.Focus()
 	tagIndex := 0
-	if editing != nil {
+	if editing := draft.EditingRequest; editing != nil {
 		name.SetValue(editing.Name)
-		for i, t := range tags {
-			if t == editing.Tag {
-				tagIndex = i
-				break
-			}
-		}
+		tagIndex = max(slices.Index(tags, editing.Tag), 0)
+	} else if draft.CollectionID != "" {
+		tagIndex = max(slices.Index(tags, draft.Folder), 0)
 	}
 
 	newTag := textinput.New()
@@ -49,7 +66,8 @@ func newSaveDialogState(availableTags []string, editing *storage.SavedRequest) s
 
 	return saveDialogState{
 		NameInput:   name,
-		Tags:        tags,
+		Targets:     targets,
+		Target:      target,
 		TagIndex:    tagIndex,
 		NewTagInput: newTag,
 		Focus:       "name",
@@ -60,10 +78,19 @@ func (s saveDialogState) currentTag() string {
 	if s.NewTagMode {
 		return s.NewTagInput.Value()
 	}
-	if s.TagIndex < 0 || s.TagIndex >= len(s.Tags) {
-		return ""
+	if tags := s.target().Tags; s.TagIndex < len(tags) {
+		return tags[s.TagIndex]
 	}
-	return s.Tags[s.TagIndex]
+	return ""
+}
+
+func (s saveDialogState) target() saveTarget { return s.Targets[s.Target] }
+
+// complete reports whether the request can be saved like this. Only in a
+// collection does it need no tag.
+func (s saveDialogState) complete() bool {
+	return strings.TrimSpace(s.NameInput.Value()) != "" &&
+		(strings.TrimSpace(s.currentTag()) != "" || (s.target().CollectionID != "" && !s.NewTagMode))
 }
 
 // saveDialogResult signals what Update decided the parent should do —
@@ -97,12 +124,26 @@ func (s saveDialogState) Update(msg tea.KeyMsg) (saveDialogState, saveDialogResu
 	case "name":
 		if key == "enter" || key == "tab" {
 			s.Focus = "tag"
+			if len(s.Targets) > 1 {
+				s.Focus = "collection"
+			}
 			s.NameInput.Blur()
 			return s, saveDialogNone, nil
 		}
 		var cmd tea.Cmd
 		s.NameInput, cmd = s.NameInput.Update(msg)
 		return s, saveDialogNone, cmd
+
+	case "collection":
+		step := map[string]int{"left": -1, "right": 1}[key]
+		switch {
+		case step != 0:
+			s.Target = (s.Target + step + len(s.Targets)) % len(s.Targets)
+			s.TagIndex = 0
+		case key == "tab" || key == "enter":
+			s.Focus = "tag"
+		}
+		return s, saveDialogNone, nil
 
 	case "tag":
 		switch key {
@@ -112,7 +153,7 @@ func (s saveDialogState) Update(msg tea.KeyMsg) (saveDialogState, saveDialogResu
 			}
 			return s, saveDialogNone, nil
 		case "right":
-			if s.TagIndex < len(s.Tags)-1 {
+			if s.TagIndex < len(s.target().Tags)-1 {
 				s.TagIndex++
 			} else {
 				s.NewTagMode = true
@@ -125,7 +166,7 @@ func (s saveDialogState) Update(msg tea.KeyMsg) (saveDialogState, saveDialogResu
 			s.NameInput.Focus()
 			return s, saveDialogNone, nil
 		case "enter":
-			if strings.TrimSpace(s.NameInput.Value()) != "" && s.currentTag() != "" {
+			if s.complete() {
 				return s, saveDialogSaved, nil
 			}
 			return s, saveDialogNone, nil
@@ -139,7 +180,7 @@ func (s saveDialogState) Update(msg tea.KeyMsg) (saveDialogState, saveDialogResu
 			return s, saveDialogNone, nil
 		}
 		if key == "enter" {
-			if strings.TrimSpace(s.NameInput.Value()) != "" && strings.TrimSpace(s.NewTagInput.Value()) != "" {
+			if s.complete() {
 				return s, saveDialogSaved, nil
 			}
 			return s, saveDialogNone, nil
@@ -161,8 +202,8 @@ func (m Model) handleSaveDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Manual.ShowSaveDialog = false
 	case saveDialogSaved:
 		name := strings.TrimSpace(m.Manual.SaveDialog.NameInput.Value())
-		tag := m.Manual.SaveDialog.currentTag()
-		return m.saveManualRequest(name, tag), nil
+		tag := strings.TrimSpace(m.Manual.SaveDialog.currentTag())
+		return m.saveManualRequest(name, listGroup{m.Manual.SaveDialog.target().CollectionID, tag}), nil
 	}
 	return m, cmd
 }
@@ -171,14 +212,19 @@ func (m Model) handleSaveDialogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // App.tsx's handleManualSaveFromDialog: creates the tag first if it's new,
 // then adds or updates the SavedRequest, then returns to browse. If that
 // fails, the dialog stays open so the draft isn't lost.
-func (m Model) saveManualRequest(name, tag string) Model {
-	manual := m.Manual
+func (m Model) saveManualRequest(name string, group listGroup) Model {
+	m.Manual.CollectionID = group.CollectionID
+	manual, tag := m.Manual, group.Tag
 	if m.Store == nil {
 		return m.exitManual()
 	}
 
-	if tag != "default" && !slices.Contains(m.Spec.Tags, tag) {
-		if err := m.Store.AddCustomTag(storage.CustomTag{Name: tag}); err != nil {
+	spec := m.Spec.Tags
+	if group.CollectionID != "" {
+		spec = append([]string{""}, m.Folders[group.CollectionID]...)
+	}
+	if tag != "default" && !slices.Contains(spec, tag) {
+		if err := m.Store.AddCustomTag(storage.CustomTag{Name: tag, CollectionID: group.CollectionID}); err != nil {
 			return m.reportSave(err)
 		}
 	}
@@ -204,14 +250,26 @@ func (m Model) saveManualRequest(name, tag string) Model {
 // View matches ManualSaveDialog.tsx: a centered double-bordered box with
 // name field, tag picker, and hint line.
 func (s saveDialogState) View(height, width int) string {
-	nameLabel := "Name  "
+	nameLabel := "Name    "
 	nameStyle := dimStyle
 	if s.Focus == "name" {
 		nameStyle = cyanStyle
 	}
 	nameLine := nameStyle.Render(nameLabel) + s.NameInput.View()
 
-	tagLabel := "Tag   "
+	collectionLine := ""
+	if len(s.Targets) > 1 {
+		style := dimStyle
+		if s.Focus == "collection" {
+			style = cyanStyle
+		}
+		collectionLine = style.Render("In      ") + dimStyle.Render("← ") + ansi.Truncate(s.target().Name, 40, "..") + dimStyle.Render(" →") + "\n"
+	}
+
+	tagLabel := "Tag     "
+	if s.target().CollectionID != "" {
+		tagLabel = "Folder  "
+	}
 	tagStyle := dimStyle
 	if s.Focus == "tag" || s.Focus == "newTag" {
 		tagStyle = cyanStyle
@@ -222,7 +280,7 @@ func (s saveDialogState) View(height, width int) string {
 	} else {
 		current := s.currentTag()
 		if current == "" {
-			current = "(no tags)"
+			current = "(none)"
 		}
 		valStyle := lipgloss.NewStyle()
 		if s.Focus == "tag" {
@@ -237,9 +295,9 @@ func (s saveDialogState) View(height, width int) string {
 		"",
 		nameLine,
 		"",
-		tagLine,
+		collectionLine+tagLine,
 		"",
-		dimStyle.Render("Tab: switch field  ←/→: cycle tags  Enter: save  Esc: cancel"),
+		dimStyle.Render("Tab: switch field  ←/→: choose  Enter: save  Esc: cancel"),
 	)
 
 	box := lipgloss.NewStyle().

@@ -1,5 +1,5 @@
 // Runs before every script. Receives the host object built in script.go and
-// defines the Postman-compatible globals on top of it. Returns a function
+// defines the globals on top of it. Returns a function
 // reporting the request as the script left it.
 (function (host) {
   'use strict';
@@ -190,10 +190,6 @@
     return to;
   }
 
-  function unsupported(name) {
-    return function () { throw new Error(name + ' is not supported'); };
-  }
-
   function log() {
     host.log(Array.prototype.map.call(arguments, text).join(' '));
   }
@@ -211,8 +207,6 @@
   var pm = {
     info: { requestName: host.name, eventName: host.response ? 'test' : 'prerequest' },
     environment: environment,
-    globals: environment,
-    collectionVariables: environment,
     variables: scope(host.locals),
     request: {
       method: request.method,
@@ -228,9 +222,7 @@
         host.test(String(name), (e && e.message) || String(e) || 'failed');
       }
     },
-    expect: function (value, message) { return expect(value, message); },
-    sendRequest: unsupported('pm.sendRequest'),
-    execution: { setNextRequest: unsupported('pm.execution.setNextRequest'), skipRequest: unsupported('pm.execution.skipRequest') }
+    expect: function (value, message) { return expect(value, message); }
   };
 
   if (host.response) {
@@ -246,27 +238,14 @@
     };
     response.to = responseAssertions(response);
     pm.response = response;
-    // The pre-pm API, still common in older collections.
-    globalThis.responseBody = host.responseText();
-    globalThis.responseCode = { code: response.code, name: response.status };
-    globalThis.responseTime = response.responseTime;
   }
 
   globalThis.pm = pm;
   globalThis.console = { log: log, info: log, warn: log, error: log, debug: log };
   globalThis.btoa = function (s) { return host.btoa(String(s)); };
   globalThis.atob = function (s) { return host.atob(String(s)); };
-  globalThis.tests = {};
-  globalThis.postman = {
-    setEnvironmentVariable: environment.set, getEnvironmentVariable: environment.get, clearEnvironmentVariable: environment.unset,
-    setGlobalVariable: environment.set, getGlobalVariable: environment.get, clearGlobalVariable: environment.unset,
-    setNextRequest: unsupported('postman.setNextRequest')
-  };
 
   return function () {
-    Object.keys(globalThis.tests).forEach(function (name) {
-      host.test(name, globalThis.tests[name] ? '' : 'failed');
-    });
     var b = pm.request.body;
     return JSON.stringify({
       method: String(pm.request.method),

@@ -147,17 +147,28 @@ func (m Model) setCapture(path, variable string) Model {
 		m.Notice = err.Error()
 		return m
 	}
-	env := runner.ActiveEnvironment(m.Store)
-	if env.Name == "" {
+	env, collectionID := runner.ActiveEnvironment(m.Store), m.currentCollectionID()
+	if env.Name == "" && collectionID == "" {
 		m.Notice = "Rule saved, but no environment is active to store " + variable + " in (i, then Tab to ENVIRONMENTS)"
 		return m
 	}
-	if err := m.Store.UpdateEnvironment(env.Name, map[string]string{variable: value}, nil); err != nil {
+	if err := runner.StoreVariables(m.Store, env.Name, collectionID, map[string]string{variable: value}, nil); err != nil {
 		m.Notice = err.Error()
 		return m
 	}
 	m.Notice = "{{" + variable + "}} is set now and after every run of this request"
 	return m
+}
+
+// currentCollectionID is the collection of the request on screen, or "".
+func (m Model) currentCollectionID() string {
+	if m.Mode == ModeManual {
+		return m.Manual.CollectionID
+	}
+	if item := m.selectedItem(); item != nil {
+		return item.CollectionID
+	}
+	return ""
 }
 
 // extras is what is configured around the request on screen.
@@ -174,7 +185,7 @@ func (m Model) extras() storage.Extras {
 	case item.Type == ItemSavedRequest:
 		return item.SavedRequest.Extras
 	case item.Type == ItemEndpoint:
-		if o := m.Store.GetEndpointOverride(string(item.Endpoint.Method), item.Endpoint.Path); o != nil {
+		if o := m.Store.GetEndpointOverride(string(item.Endpoint.Method), overridePath(item.Endpoint)); o != nil {
 			return o.Extras
 		}
 	}
@@ -200,7 +211,7 @@ func (m Model) withExtras(extras storage.Extras) Model {
 		_, err = m.Store.UpdateSavedRequest(item.SavedRequest.ID, func(r *storage.SavedRequest) { r.Extras = extras })
 		m = m.refreshSavedRequests()
 	case ItemEndpoint:
-		err = m.Store.UpdateEndpointOverride(string(item.Endpoint.Method), item.Endpoint.Path, func(o *storage.EndpointOverride) bool {
+		err = m.Store.UpdateEndpointOverride(string(item.Endpoint.Method), overridePath(item.Endpoint), func(o *storage.EndpointOverride) bool {
 			o.Extras = extras
 			return !isEmptyOverride(*o)
 		})
