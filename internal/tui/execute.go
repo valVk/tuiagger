@@ -23,6 +23,7 @@ func (m Model) start(owner string, req runner.Request, before func() error) (Mod
 	m.cancelRequest = cancel
 	m.requestSeq++
 	seq, client, store := m.requestSeq, m.HTTPClient, m.Store
+	global := runner.GlobalOf(m.Spec.Spec, m.SelectedServer)
 	return m, func() tea.Msg {
 		defer cancel()
 		var saveErr error
@@ -30,6 +31,8 @@ func (m Model) start(owner string, req runner.Request, before func() error) (Mod
 			saveErr = before()
 		}
 		req.Credentials = runner.Credentials(store)
+		req.Collection = store.Collection(req.CollectionID)
+		req.Global = global
 		result := runner.Run(ctx, client, runner.ActiveEnvironment(store), req)
 		return responseMsg{response: result.Response, curl: result.Curl, owner: owner, seq: seq, result: &result, saveErr: saveErr}
 	}
@@ -113,7 +116,7 @@ func endpointKey(ep *openapi.ParsedEndpoint) string { return string(ep.Method) +
 // preferred documented one.
 func (m Model) acceptFor(ep *openapi.ParsedEndpoint) string {
 	types := acceptTypes(ep.Operation)
-	if chosen := m.Accept[endpointKey(ep)]; slices.Contains(types, chosen) {
+	if chosen := m.Accept[endpointItemID(ep)]; slices.Contains(types, chosen) {
 		return chosen
 	}
 	if len(types) == 0 {
@@ -130,7 +133,7 @@ func (m Model) cycleAccept(ep *openapi.ParsedEndpoint) Model {
 		return m
 	}
 	next := types[(slices.Index(types, m.acceptFor(ep))+1)%len(types)]
-	m.Accept[endpointKey(ep)] = next
+	m.Accept[endpointItemID(ep)] = next
 	m.Notice = "Accept: " + next
 	return m
 }

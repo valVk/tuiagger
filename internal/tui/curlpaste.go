@@ -6,7 +6,6 @@ import (
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/request"
-	"github.com/valVK/tuiagger/internal/runner"
 )
 
 // curlPastedMsg carries the clipboard's text.
@@ -40,11 +39,11 @@ func (m Model) applyPastedCurl(msg curlPastedMsg) Model {
 	}
 	// Relative to the selected server, the request follows later changes of
 	// server and environment, and gets the spec's credentials.
-	base := strings.TrimRight(runner.ResolveBaseURL(m.Spec.Spec.Servers, m.SelectedServer, runner.ActiveEnvironment(m.Store).Vars), "/")
+	base := strings.TrimRight(m.baseURL(m.Manual.CollectionID), "/")
 	if rest, ok := strings.CutPrefix(req.Path, base); ok && strings.Contains(base, "://") && (rest == "" || rest[0] == '/') {
 		req.Path = "/" + strings.TrimPrefix(rest, "/")
 	}
-	req.Extras = m.Manual.Extras
+	req.Extras, req.CollectionID = m.Manual.Extras, m.Manual.CollectionID
 	m.Manual = m.Manual.withRequest(req)
 	m.Manual.ParamCursor = 0
 	m.Notice = "Imported " + req.Method + " " + req.Path

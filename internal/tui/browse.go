@@ -25,24 +25,6 @@ import (
 func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 
-	// Matches useAppKeyboard.ts's tagDeleteConfirm intercept: takes over
-	// input entirely until y/n/Esc resolves it.
-	if m.TagDeleteConfirm != "" {
-		switch key {
-		case "y":
-			if m.Store != nil {
-				_, err := m.Store.DeleteCustomTag(m.TagDeleteConfirm)
-				m = m.reportSave(err)
-			}
-			m.TagDeleteConfirm = ""
-			return m.refreshSavedRequests(), nil
-		case "n", "esc":
-			m.TagDeleteConfirm = ""
-			return m, nil
-		}
-		return m, nil
-	}
-
 	// R/D on a custom tag, E/D on a saved request, and 'e' quick-execute all
 	// work regardless of which panel is active, matching
 	// useAppKeyboard.ts's browse-mode handler (checked ahead of h/l/j/k
@@ -51,19 +33,25 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// from the left panel too, not just after pressing 'l' first.
 	if item := m.selectedItem(); item != nil {
 		switch {
-		case key == "R" && item.Type == ItemTag && m.isCustomTag(item.TagName):
-			return m.enterRenameTag(item.TagName), nil
-		case key == "D" && item.Type == ItemTag && m.isCustomTag(item.TagName):
-			m.TagDeleteConfirm = item.TagName
+		case key == "R" && m.canRename(*item):
+			if item.Type == ItemCollection {
+				return m.enterCollectionPrompt(promptRenameCollection, item.CollectionID, item.Collection.Name), nil
+			}
+			return m.enterRenameTag(item.group()), nil
+		case key == "D" && m.canRename(*item):
+			confirm := *item
+			m.DeleteConfirm = &confirm
 			return m, nil
+		case key == "a" && item.Type == ItemCollection:
+			return m.enterCollectionAuth(item.Collection), nil
+		case key == "s" && item.Type == ItemCollection:
+			return m.cycleCollectionServer(item.Collection), nil
+		case key == "V" && item.Type == ItemCollection:
+			return m, editVariablesCmd(item.Collection)
 		case key == "E" && item.Type == ItemSavedRequest:
 			return m.enterManualEdit(item.SavedRequest), nil
 		case key == "D" && item.Type == ItemSavedRequest:
-			if m.Store != nil {
-				_, err := m.Store.DeleteSavedRequest(item.SavedRequest.ID)
-				m = m.reportSave(err)
-			}
-			return m.refreshSavedRequests(), nil
+			return m.confirmDeleteRequest(item.SavedRequest), nil
 		case item.Type == ItemEndpoint && item.Endpoint.Webhook && (key == "e" || key == "t"):
 			m.Notice = "Webhooks are sent by the API, there is nothing to call"
 			return m, nil
@@ -73,13 +61,17 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.savedRequestExecute(item.SavedRequest)
 		case key == "A" && item.Type == ItemEndpoint:
 			return m.cycleAccept(item.Endpoint), nil
-		case (key == "<" || key == ">") && item.Type != ItemTag:
+		case (key == "<" || key == ">") && (item.Type == ItemEndpoint || item.Type == ItemSavedRequest):
 			return m, m.editScriptCmd(key)
 		}
 	}
 
 	switch key {
 	case "ctrl+r":
+		if c := m.collection(m.currentCollectionID()); c != nil && c.Spec != "" {
+			m.Notice = "Updating " + c.Name + "..."
+			return m, importCmd(m.Store, m.Origin, []string{c.Source})
+		}
 		m.SpecLoading = true
 		return m, m.reloadCmd()
 	case "?":
@@ -106,17 +98,20 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.enterManualNew(), nil
 	case "P":
 		return m.enterManualNew(), pasteCurlCmd
+	case "I":
+		return m.enterCollectionPrompt(promptImport, "", ""), nil
 	case "H":
 		return m.enterHistory(), nil
 	case "f":
 		return m.enterSearch(), nil
 	case "S":
-		if m.Spec.Spec.Components == nil || len(m.Spec.Spec.Components.Schemas) == 0 {
+		spec, _ := m.specOf(m.currentCollectionID())
+		if spec.Spec.Components == nil || len(spec.Spec.Components.Schemas) == 0 {
 			m.Notice = "This spec defines no schemas"
 			return m, nil
 		}
 		m.ShowSchemas = true
-		m.Schemas = newSchemaBrowserState(m.Spec.Spec.Components)
+		m.Schemas = newSchemaBrowserState(spec.Spec.Components)
 		return m, nil
 	case "esc":
 		if m.ActivePanel == PanelLeft && m.Search.Query != "" {
@@ -175,22 +170,30 @@ func sortedResponseCodes(ep *openapi.ParsedEndpoint) []string {
 
 // renderTagLines is browse mode's View for a selected tag row: its
 // endpoint list, matching RightPanel.tsx's tag-selected branch.
-func (m Model) renderTagLines(tagName string, width int) []string {
+func (m Model) renderTagLines(group listGroup, width int) []string {
+	tagName := group.Tag
 	desc := " — Enter: expand/collapse"
-	if m.isCustomTag(tagName) {
+	if m.canRename(FlatListItem{Type: ItemTag, CollectionID: group.CollectionID, TagName: tagName}) {
 		desc += "  R: rename  D: delete"
 	}
 	lines := []string{boldStyle.Render(tagName), dimStyle.Render(desc), ""}
-	for _, t := range m.Spec.Spec.Tags {
+	spec, endpoints := m.Spec, m.EndpointsByTag[tagName]
+	if group.CollectionID != "" {
+		endpoints = m.Specs[group.CollectionID].endpoints[tagName]
+		if own := m.Specs[group.CollectionID].ParsedSpec; own != nil {
+			spec = own
+		}
+	}
+	for _, t := range spec.Spec.Tags {
 		if t.Name == tagName && t.Description != "" {
 			lines = append(append(lines, renderMarkdown(t.Description, width)...), "")
 		}
 	}
-	for _, ep := range m.EndpointsByTag[tagName] {
+	for _, ep := range endpoints {
 		methodStyle := lipgloss.NewStyle().Foreground(MethodColor(string(ep.Method))).Bold(true)
 		lines = append(lines, methodStyle.Render(padRight(strings.ToUpper(string(ep.Method)), 7))+truncate(ep.Path, max(width-8, 4)))
 	}
-	return lines
+	return append(lines, renderSavedList(m.SavedRequestsByTag[group], width)...)
 }
 
 // renderEndpointLines is browse mode's View for a selected endpoint: the
@@ -208,7 +211,7 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 	// fix as the try-it-out button row, see renderTryItLines).
 	saved := ""
 	if m.Store != nil {
-		if o := m.Store.GetEndpointOverride(string(ep.Method), ep.Path); o != nil {
+		if o := m.Store.GetEndpointOverride(string(ep.Method), overridePath(ep)); o != nil {
 			saved = yellowStyle.Render(" *saved params")
 		}
 	}
@@ -232,9 +235,9 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 	if op.Deprecated {
 		lines = append(lines, yellowStyle.Bold(true).Render("DEPRECATED"))
 	}
-	lines = append(lines, m.renderOperationMeta(op)...)
+	lines = append(lines, m.renderOperationMeta(ep)...)
 	if m.Store != nil {
-		if o := m.Store.GetEndpointOverride(string(ep.Method), ep.Path); o != nil {
+		if o := m.Store.GetEndpointOverride(string(ep.Method), overridePath(ep)); o != nil {
 			lines = append(lines, renderExtras(o.Extras)...)
 		}
 	}
@@ -260,7 +263,7 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 		// visible from browse mode too, not just while try-it is open.
 		savedBody := ""
 		if m.Store != nil {
-			if o := m.Store.GetEndpointOverride(string(ep.Method), ep.Path); o != nil {
+			if o := m.Store.GetEndpointOverride(string(ep.Method), overridePath(ep)); o != nil {
 				savedBody = o.Body
 			}
 		}
@@ -286,7 +289,8 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 }
 
 // renderOperationMeta lists the operation's secondary facts, one per line.
-func (m Model) renderOperationMeta(op *openapi.Operation) []string {
+func (m Model) renderOperationMeta(ep *openapi.ParsedEndpoint) []string {
+	op := ep.Operation
 	var lines []string
 	add := func(label, value string) {
 		if value != "" {
@@ -294,9 +298,9 @@ func (m Model) renderOperationMeta(op *openapi.Operation) []string {
 		}
 	}
 	add("operationId", op.OperationID)
-	add("auth", m.describeSecurity(op))
+	add("auth", m.describeSecurity(ep))
 	if len(op.Servers) > 0 {
-		add("server", runner.ResolveBaseURL(op.Servers, 0, runner.ActiveEnvironment(m.Store).Vars))
+		add("server", runner.ResolveBaseURL(op.Servers, 0, m.variables(ep.CollectionID)))
 	}
 	if op.ExternalDocs != nil {
 		add("docs", op.ExternalDocs.URL)
@@ -312,10 +316,14 @@ func (m Model) renderOperationMeta(op *openapi.Operation) []string {
 
 // describeSecurity names the schemes an operation accepts ("a + b" for both
 // together, "or" between alternatives) and whether a credential is set.
-func (m Model) describeSecurity(op *openapi.Operation) string {
-	requirements := op.Security
+func (m Model) describeSecurity(ep *openapi.ParsedEndpoint) string {
+	requirements := ep.Operation.Security
+	if c := m.collection(ep.CollectionID); c != nil && c.Auth != nil && !isPublic(ep.Operation) {
+		return m.describeAuth(storage.ManualRequestState{CollectionID: c.ID})
+	}
 	if requirements == nil {
-		requirements = m.Spec.Spec.Security
+		spec, _ := m.specOf(ep.CollectionID)
+		requirements = spec.Spec.Security
 	}
 	credentials := runner.Credentials(m.Store)
 	var alternatives []string
@@ -348,8 +356,8 @@ func (m Model) renderSavedRequestLines(sr *storage.SavedRequest, width int) []st
 		lipgloss.NewStyle().Width(width).Align(lipgloss.Right).Render(banner),
 		boldStyle.Render(sr.Name),
 	}
-	if sr.Auth != nil {
-		lines = append(lines, dimStyle.Render("auth: ")+describeRequestAuth(sr.Auth))
+	if sr.Auth != nil || sr.CollectionID != "" {
+		lines = append(lines, dimStyle.Render("auth: ")+m.describeAuth(sr.ManualRequestState))
 	}
 	lines = append(lines, renderExtras(sr.Extras)...)
 	section := func(title string, pairs []storage.KeyValuePair) {

@@ -27,6 +27,9 @@ type ParsedEndpoint struct {
 	Tags      []string
 	// Webhook marks a documentation-only entry that can't be executed.
 	Webhook bool
+	// CollectionID tells apart the endpoints of several specs that are open
+	// together. Parsing leaves it empty.
+	CollectionID string
 }
 
 // WebhooksTag is the pseudo-tag webhooks are listed under.

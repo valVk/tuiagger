@@ -91,12 +91,12 @@ func (m Model) renderManualLines(width int) []string {
 	banner := dimStyle.Render("[ ") + greenBoldStyle.Render("Execute (e)") + dimStyle.Render(" ][ ") +
 		cyanStyle.Render("Save (s)") + dimStyle.Render(" ]")
 	if manual.EditingRequest != nil {
-		banner += dimStyle.Render("[ ") + lipgloss.NewStyle().Foreground(color5xx).Render("Delete (d)") + dimStyle.Render(" ]")
+		banner += dimStyle.Render("[ ") + lipgloss.NewStyle().Foreground(color5xx).Render("Delete (D)") + dimStyle.Render(" ]")
 	}
 	banner += dimStyle.Render("[ Cancel (Esc) ] ")
 	lines = append(lines, lipgloss.NewStyle().Width(inner).Align(lipgloss.Right).Render(banner), "")
 
-	lines = append(lines, dimStyle.Render("auth: ")+describeRequestAuth(manual.Auth)+dimStyle.Render(" (a)"))
+	lines = append(lines, dimStyle.Render("auth: ")+m.describeAuth(manual.request())+dimStyle.Render(" (a)"))
 	lines = append(lines, renderExtras(manual.Extras)...)
 
 	headerParams, params := splitCustomParams(manual.Params)

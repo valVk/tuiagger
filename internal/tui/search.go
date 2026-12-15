@@ -1,12 +1,13 @@
 package tui
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/openapi"
-	"github.com/valVK/tuiagger/internal/storage"
 )
 
 // searchState backs the left panel's 'f' filter. Query applies whenever it
@@ -20,34 +21,25 @@ type searchState struct {
 // rebuildFlatList recomputes the left panel's rows from the current tags,
 // expansion and search query.
 func (m Model) rebuildFlatList() Model {
-	if m.Search.Query == "" {
-		m.FlatList = buildFlatList(m.AllTags, m.EndpointsByTag, m.SavedRequestsByTag, m.ExpandedTags)
-		return m
+	content, expanded := m.listContent(), m.ExpandedTags
+	if m.Search.Query != "" {
+		content, expanded = content.matching(strings.Fields(strings.ToLower(m.Search.Query)))
 	}
-
-	terms := strings.Fields(strings.ToLower(m.Search.Query))
-	endpoints := map[string][]openapi.ParsedEndpoint{}
-	saved := map[string][]storage.SavedRequest{}
-	expanded := map[string]bool{}
-	var tags []string
-	for _, tag := range m.AllTags {
-		for _, ep := range m.EndpointsByTag[tag] {
-			if matchesAll(terms, tag, string(ep.Method), ep.Path, ep.Operation.Summary, ep.Operation.OperationID) {
-				endpoints[tag] = append(endpoints[tag], ep)
-			}
-		}
-		for _, sr := range m.SavedRequestsByTag[tag] {
-			if matchesAll(terms, tag, sr.Method, sr.Path, sr.Name) {
-				saved[tag] = append(saved[tag], sr)
-			}
-		}
-		if len(endpoints[tag])+len(saved[tag]) > 0 {
-			tags = append(tags, tag)
-			expanded[tag] = true
-		}
-	}
-	m.FlatList = buildFlatList(tags, endpoints, saved, expanded)
+	m.FlatList = content.rows(expanded)
 	return m
+}
+
+func (m Model) listContent() listContent {
+	endpoints := map[listGroup][]openapi.ParsedEndpoint{}
+	for tag, list := range m.EndpointsByTag {
+		endpoints[listGroup{Tag: tag}] = list
+	}
+	for id, spec := range m.Specs {
+		for tag, list := range spec.endpoints {
+			endpoints[listGroup{id, tag}] = list
+		}
+	}
+	return listContent{Tags: m.AllTags, Endpoints: endpoints, Saved: m.SavedRequestsByTag, Collections: m.Collections, Folders: m.Folders}
 }
 
 // matchesAll reports whether every term occurs in at least one field, so
@@ -85,16 +77,23 @@ func (m Model) clearSearch() Model {
 		return m
 	}
 	keep := *selected
-	if keep.Type != ItemTag && !m.ExpandedTags[keep.TagName] {
-		m.toggleTag(keep.TagName)
-	}
-	m = m.rebuildFlatList()
 	m.LeftIndex = 0
-	for i, item := range m.FlatList {
-		if item.ID == keep.ID && item.TagName == keep.TagName {
-			m.LeftIndex = i
-			break
-		}
+	return m.reveal(keep)
+}
+
+// reveal selects a row, expanding the groups it is in.
+func (m Model) reveal(row FlatListItem) Model {
+	expanded := maps.Clone(m.ExpandedTags)
+	if row.CollectionID != "" && row.Type != ItemCollection {
+		expanded[listGroup{CollectionID: row.CollectionID}] = true
+	}
+	if row.Type == ItemEndpoint || row.Type == ItemSavedRequest {
+		expanded[row.group()] = true
+	}
+	m.ExpandedTags = expanded
+	m = m.rebuildFlatList()
+	if i := slices.IndexFunc(m.FlatList, func(item FlatListItem) bool { return item.ID == row.ID && item.group() == row.group() }); i >= 0 {
+		m.LeftIndex = i
 	}
 	return m
 }
@@ -122,9 +121,11 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Search.Query = query
 		m = m.rebuildFlatList()
 		m.LeftIndex, m.RightScroll, m.ResponseTab = 0, 0, 0
-		// Select the first hit rather than the tag heading above it.
-		if query != "" && len(m.FlatList) > 1 {
-			m.LeftIndex = 1
+		// Select the first hit rather than the headings above it.
+		if query != "" {
+			m.LeftIndex = max(slices.IndexFunc(m.FlatList, func(item FlatListItem) bool {
+				return item.Type == ItemEndpoint || item.Type == ItemSavedRequest
+			}), 0)
 		}
 	}
 	return m, cmd

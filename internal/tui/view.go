@@ -106,6 +106,10 @@ func (m Model) View() string {
 		body = m.Manual.AuthForm.View(contentHeight, m.Width)
 	case m.Mode == ModeManual && m.Manual.ShowSaveDialog:
 		body = m.Manual.SaveDialog.View(contentHeight, m.Width)
+	case m.CollectionAuth.Form.Active:
+		body = m.CollectionAuth.Form.View(contentHeight, m.Width)
+	case m.Mode == ModeCollectionPrompt:
+		body = m.CollectionPrompt.View(contentHeight, m.Width)
 	case m.Mode == ModeRenameTag:
 		body = m.RenameTag.View(contentHeight, m.Width)
 	default:
@@ -147,9 +151,10 @@ func (m Model) renderHeader() string {
 	if name := runner.ActiveEnvironment(m.Store).Name; name != "" {
 		right += yellowStyle.Render("env: " + name + "  ")
 	}
-	if m.Spec != nil && len(m.Spec.Spec.Servers) > m.SelectedServer && m.SelectedServer >= 0 {
-		env := runner.ActiveEnvironment(m.Store)
-		right += dimStyle.Render("server: ") + cyanStyle.Render(runner.ResolveBaseURL(m.Spec.Spec.Servers, m.SelectedServer, env.Vars))
+	// The server of what is selected: a collection has its own.
+	id := m.currentCollectionID()
+	if spec, _ := m.specOf(id); spec != nil && len(spec.Spec.Servers) > 0 {
+		right += dimStyle.Render("server: ") + cyanStyle.Render(m.baseURL(id))
 	}
 
 	// Header.tsx's Box has a default (4-sided) border, not just a bottom
@@ -184,7 +189,7 @@ func (m Model) renderStatusBar() string {
 			{"p", "path"}, {"m", "method"}, {"e", "execute"},
 			{"s", "save"}, {"Esc", "cancel"}, {"a", "auth"}, {"P", "paste curl"}, {"d", "delete"},
 		}
-	case m.Mode == ModeRenameTag:
+	case m.Mode == ModeRenameTag || m.Mode == ModeCollectionPrompt || m.CollectionAuth.Form.Active:
 		dynamicHints = []hint{{"Enter", "save"}, {"Esc", "cancel"}}
 	case m.Mode == ModeTryIt:
 		dynamicHints = []hint{
@@ -197,7 +202,7 @@ func (m Model) renderStatusBar() string {
 		}
 	default:
 		dynamicHints = []hint{
-			{"h/l", "panels"}, {"j/k", "navigate"}, {"f", "find"}, {"S", "schemas"}, {"H", "history"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
+			{"h/l", "panels"}, {"j/k", "navigate"}, {"f", "find"}, {"I", "import"}, {"S", "schemas"}, {"H", "history"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
 		}
 	}
 
@@ -213,6 +218,9 @@ func (m Model) renderStatusBar() string {
 
 	if m.Viewer.Prompt != promptNone {
 		return style.Render(ansi.Truncate(m.Viewer.promptView(), max(m.Width-4, 1), ""))
+	}
+	if m.DeleteConfirm != nil {
+		return style.Render(yellowStyle.Render(ansi.Truncate(m.deleteQuestion(), max(m.Width-4, 4), "..")))
 	}
 	if m.Notice != "" {
 		return style.Render(yellowStyle.Render(truncate(m.Notice, max(m.Width-4, 4))))
@@ -257,13 +265,15 @@ func (m Model) renderRightPanel(height, width int) string {
 	case item == nil:
 		lines = []string{dimStyle.Render("Select an endpoint from the left panel (j/k to navigate)")}
 	case item.Type == ItemTag:
-		lines = m.renderTagLines(item.TagName, inner)
+		lines = m.renderTagLines(item.group(), inner)
 	case item.Type == ItemEndpoint && m.Mode == ModeTryIt:
 		lines, cursorLine = m.renderTryItLines(item.Endpoint, inner)
 	case item.Type == ItemEndpoint:
 		lines = m.renderEndpointLines(item.Endpoint, active, inner)
 	case item.Type == ItemSavedRequest:
 		lines = m.renderSavedRequestLines(item.SavedRequest, inner)
+	case item.Type == ItemCollection:
+		lines = m.renderCollectionLines(item.Collection, inner)
 	}
 
 	visibleHeight := max(height-2, 1)

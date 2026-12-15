@@ -125,7 +125,7 @@ func TestEnvironmentAddActivateDelete(t *testing.T) {
 		t.Errorf("expected header to show active env badge, got:\n%s", out)
 	}
 
-	m = step(m, "x")
+	m = step(m, "x", "y")
 	if len(m.Store.LoadEnvironments().Environments) != 0 {
 		t.Errorf("expected 'x' to delete the environment")
 	}

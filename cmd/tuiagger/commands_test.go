@@ -35,7 +35,7 @@ func TestImportFromURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if code, _, stderr := exec("import", "Pets", srv.URL+"/login"); code != 1 || !strings.Contains(stderr, "not imported") {
+	if code, _, stderr := exec("import", "Pets", srv.URL+"/login"); code != 1 || !strings.Contains(stderr, "nothing imported") {
 		t.Errorf("an HTML page was imported: %d %q", code, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".tuiagger", "Pets")); err == nil {
@@ -64,11 +64,11 @@ func TestImportFromURL(t *testing.T) {
 	}
 }
 
-func TestImportPostmanAndRun(t *testing.T) {
+func TestImportSpecsAndRun(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	var tokens []string
+	var sent []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tokens = append(tokens, r.Header.Get("Authorization"))
+		sent = append(sent, strings.TrimSpace(r.URL.Path+" "+r.Header.Get("Authorization")))
 		if r.URL.Path == "/missing" {
 			w.WriteHeader(404)
 		}
@@ -76,56 +76,87 @@ func TestImportPostmanAndRun(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	write := func(name, text string) string {
-		path := filepath.Join(dir, name)
-		os.WriteFile(path, []byte(text), 0o600)
+	spec := func(name, server string) string {
+		path := filepath.Join(dir, name+".json")
+		os.WriteFile(path, []byte(`{"openapi":"3.0.3","info":{"title":"`+name+`","version":"1"},"servers":[{"url":"`+server+`"}],"paths":{"/x":{"get":{"responses":{"200":{"description":"ok"}}}}}}`), 0o600)
 		return path
 	}
-	collection := write("c.json", `{"info":{"name":"Shop","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-	 "auth":{"type":"bearer","bearer":[{"key":"token","value":"{{token}}"}]},
-	 "item":[{"name":"Login","request":{"method":"POST","auth":{"type":"noauth"},"url":"{{baseUrl}}/login"},
-	   "event":[{"listen":"test","script":{"exec":["pm.environment.set('token', pm.response.json().token); pm.test('ok', () => pm.response.to.have.status(200));"]}}]},
-	  {"name":"Me","request":{"method":"GET","url":"{{baseUrl}}/me"}},
-	  {"name":"Gone","request":{"method":"GET","url":"{{baseUrl}}/missing"}}]}`)
-	env := write("e.json", `{"name":"local","values":[{"key":"baseUrl","value":"`+srv.URL+`","enabled":true}]}`)
+	shop, pay, mail := spec("Shop", srv.URL), spec("Pay", srv.URL+"/pay"), spec("Mail", srv.URL+"/mail")
+	bad := filepath.Join(dir, "bad.json")
+	os.WriteFile(bad, []byte(`{"info":{}}`), 0o600)
 
-	if code, _, _ := exec("import", "Shop", env); code != 1 {
-		t.Error("an environment needs an existing collection")
+	if code, _, stderr := exec("import", "Proj", shop, bad); code != 1 || !strings.Contains(stderr, "nothing imported") {
+		t.Errorf("%d %q", code, stderr)
 	}
-	if code, stdout, stderr := exec("import", "Shop", collection); code != 0 || !strings.Contains(stdout, "3 requests") || !strings.Contains(stdout, "run scripts") {
+	if code, _, _ := exec("validate", "Proj"); code != 1 {
+		t.Error("a failed import created the project")
+	}
+	if code, stdout, stderr := exec("import", "Proj", shop, pay); code != 0 || !strings.Contains(stdout, "Imported Shop 1: 1 operations") || !strings.Contains(stdout, "Pay 1 as collection Pay") {
 		t.Fatalf("%q %q", stdout, stderr)
 	}
-	if code, _, stderr := exec("import", "Shop", env); code != 0 {
-		t.Fatal(stderr)
+	// Later, and again.
+	if code, stdout, _ := exec("import", "Proj", mail); code != 0 || !strings.Contains(stdout, "as collection Mail") {
+		t.Errorf("%q", stdout)
+	}
+	if code, stdout, _ := exec("import", "Proj", mail); code != 0 || !strings.Contains(stdout, "into the existing collection Mail") {
+		t.Errorf("%q", stdout)
+	}
+	if code, _, stderr := exec("import", "Proj", shop); code != 1 || !strings.Contains(stderr, "main spec of Proj already") {
+		t.Errorf("%q", stderr)
+	}
+	if code, _, _ := exec("import", "Proj", shop, "--force"); code != 0 {
+		t.Error("--force does not replace the main spec")
+	}
+	if code, _, _ := exec("import", "Proj", shop, pay, "--force"); code != 1 {
+		t.Error("--force took several specs")
 	}
 
-	code, stdout, stderr := exec("run", "Shop", "--env", "local")
-	if code != 1 || !strings.Contains(stdout, "2 passed, 1 failed") || !strings.Contains(stdout, "FAIL  Gone") {
-		t.Errorf("%d\n%s%s", code, stdout, stderr)
+	if code, stdout, stderr := exec("validate", "Proj"); code != 0 || !strings.Contains(stdout, "in 3 operations") {
+		t.Errorf("validate: %d %q %q", code, stdout, stderr)
 	}
-	if len(tokens) != 3 || tokens[0] != "" || tokens[1] != "Bearer t1" {
-		t.Errorf("tokens %q", tokens)
-	}
-	if code, stdout, _ := exec("run", "Shop", "login", "--env=local"); code != 0 || !strings.Contains(stdout, "1 passed, 0 failed") {
-		t.Errorf("filtered run: %d %s", code, stdout)
-	}
-	store, err := openStore("Shop")
+
+	store, err := openStore("Proj")
 	if err != nil {
 		t.Fatal(err)
+	}
+	collections := store.LoadSavedRequests().Collections
+	if len(collections) != 2 {
+		t.Fatalf("%+v", collections)
+	}
+	save := func(name, collection, path string, extras storage.Extras) {
+		store.AddSavedRequest(storage.SavedRequest{Name: name, Tag: "default", ManualRequestState: storage.ManualRequestState{Method: "GET", Path: path, CollectionID: collection, Extras: extras}})
+	}
+	store.UpdateCollection(collections[0].ID, func(c *storage.Collection) {
+		c.Auth = &storage.RequestAuth{Type: storage.AuthBearer, Value: "{{token}}"}
+	})
+	save("Charge", collections[0].ID, "/charge", storage.Extras{})
+	save("Login", "", "/login", storage.Extras{PostScript: "pm.environment.set('token', pm.response.json().token); pm.test('ok', () => pm.response.to.have.status(200));"})
+	save("Gone", collections[1].ID, srv.URL+"/missing", storage.Extras{})
+	store.AddEnvironment("local")
+
+	code, stdout, stderr := exec("run", "Proj", "--env", "local")
+	if code != 1 || !strings.Contains(stdout, "\nPay\nPASS  Charge") || !strings.Contains(stdout, "2 passed, 1 failed") || !strings.Contains(stdout, "\nMail\nFAIL  Gone") {
+		t.Errorf("%d\n%s%s", code, stdout, stderr)
+	}
+	if len(sent) != 3 || sent[0] != "/login" || sent[1] != "/pay/charge Bearer t1" {
+		t.Errorf("sent %q", sent)
+	}
+	if code, stdout, _ := exec("run", "Proj", "login", "--env=local"); code != 0 || !strings.Contains(stdout, "1 passed, 0 failed") {
+		t.Errorf("filter by name: %d %s", code, stdout)
+	}
+	store.UpdateCollectionVariables(collections[0].ID, map[string]string{"token": "own"}, nil)
+	if code, stdout, _ := exec("run", "Proj", "pay"); code != 0 || !strings.Contains(stdout, "1 passed, 0 failed") || sent[len(sent)-1] != "/pay/charge Bearer own" {
+		t.Errorf("filter by collection: %d %s", code, stdout)
 	}
 	for _, e := range store.LoadEnvironments().Environments {
 		if _, ok := e.Variables["token"]; ok {
 			t.Error("a headless run changed the stored environment")
 		}
 	}
-	for _, args := range [][]string{{"run"}, {"run", "Shop", "--env", "nope"}, {"run", "Shop", "nomatch"}, {"run", "Shop", "--oops"}, {"run", "Shop", "--env"}, {"run", "Nope"}} {
+	for _, args := range [][]string{{"run"}, {"run", "Proj", "--env", "nope"}, {"run", "Proj", "nomatch"}, {"run", "Proj", "--oops"}, {"run", "Proj", "--env"}, {"run", "Nope"}} {
 		if code, _, stderr := exec(args...); code != 1 || stderr == "" {
 			t.Errorf("%v: exit %d, %q", args, code, stderr)
 		}
-	}
-	code, stdout, _ = exec("run", "Shop", "--bail", "--env", "Nope-no")
-	if code != 1 {
-		t.Errorf("exit %d %s", code, stdout)
 	}
 }
 

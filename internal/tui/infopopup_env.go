@@ -45,6 +45,10 @@ type environmentsPanelState struct {
 	KeyInput     textinput.Model
 	ValueInput   textinput.Model
 
+	// Deleting is the environment waiting for a confirmation, if any. A
+	// name, as another tuiagger may change the positions meanwhile.
+	Deleting string
+
 	AddingEnv    bool
 	NewNameInput textinput.Model
 }
@@ -118,12 +122,25 @@ func (e environmentsPanelState) UpdateListKey(key string, store *storage.Store) 
 		e.NewNameInput.Focus()
 	case "x":
 		if len(envs) > 0 && store != nil {
-			name := e.selected().Name
-			e.Cursor = max(0, e.Cursor-1)
-			return e.saved(store.DeleteEnvironment(name), store)
+			e.Deleting = e.selected().Name
+			return e
 		}
 	}
 	return e.reload(store)
+}
+
+// UpdateDeleteKey takes over the keyboard until the question is answered.
+func (e environmentsPanelState) UpdateDeleteKey(key string, store *storage.Store) environmentsPanelState {
+	switch key {
+	case "n", "esc":
+		e.Deleting = ""
+	case "y":
+		name := e.Deleting
+		e.Deleting = ""
+		e.Cursor = max(0, e.Cursor-1)
+		return e.saved(store.DeleteEnvironment(name), store)
+	}
+	return e
 }
 
 func (e environmentsPanelState) UpdateNewNameKey(msg tea.KeyMsg, store *storage.Store) (environmentsPanelState, tea.Cmd) {
@@ -260,6 +277,9 @@ func (e environmentsPanelState) View(active bool, width int) []string {
 
 	if e.Status != "" {
 		lines = append(lines, yellowStyle.Render("  "+e.Status))
+	}
+	if e.Deleting != "" {
+		lines = append(lines, yellowStyle.Render(truncate("  Delete the environment "+e.Deleting+" with its variables? y / n", width)))
 	}
 	if active && e.SubView == envViewEdit {
 		return append(lines, e.viewVarTable()...)

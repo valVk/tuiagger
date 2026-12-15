@@ -28,6 +28,8 @@ type manualState struct {
 	Params         []storage.CustomParameter
 	Body           string
 	EditingRequest *storage.SavedRequest
+	// Folder is the one a new request was started in, for the save dialog.
+	Folder string
 
 	EditingPath bool
 	PathInput   textinput.Model
@@ -65,7 +67,9 @@ type manualState struct {
 	ShowSaveDialog bool
 	SaveDialog     saveDialogState
 
-	// Auth is nil to use the spec's security.
+	// CollectionID is where the request belongs, or "".
+	CollectionID string
+	// Auth is nil to use the collection's or the spec's security.
 	Auth     *storage.RequestAuth
 	AuthForm authFormState
 	Extras   storage.Extras
@@ -75,7 +79,7 @@ type manualState struct {
 func (s manualState) request() storage.ManualRequestState {
 	out := storage.ManualRequestState{
 		Method: s.Method, Path: s.Path, Body: s.Body, ContentType: manualSelectedContentType(s.ContentTypeTab),
-		Auth: s.Auth, Extras: s.Extras,
+		CollectionID: s.CollectionID, Auth: s.Auth, Extras: s.Extras,
 	}
 	if out.Method == "" {
 		out.Method = "GET"
@@ -89,7 +93,7 @@ func (s manualState) withRequest(req storage.ManualRequestState) manualState {
 	s.Path, s.Method, s.Body = req.Path, req.Method, req.Body
 	s.ContentTypeTab = indexOfContentType(req.ContentType)
 	s.Params = runner.CustomParams(req)
-	s.Auth, s.Extras = req.Auth, req.Extras
+	s.CollectionID, s.Auth, s.Extras = req.CollectionID, req.Auth, req.Extras
 	return s
 }
 
@@ -107,8 +111,15 @@ func newManualState() manualState {
 }
 
 // enterManualNew starts a blank manual request draft — matches
-// useAppKeyboard.ts's 'm' handler.
-func (m Model) enterManualNew() Model { return m.enterManual(newManualState()) }
+// useAppKeyboard.ts's 'm' handler. It belongs to the selected collection.
+func (m Model) enterManualNew() Model {
+	state := newManualState()
+	if item := m.selectedItem(); item != nil {
+		state.CollectionID = item.CollectionID
+		state.Folder = item.TagName
+	}
+	return m.enterManual(state)
+}
 
 func (m Model) enterManual(state manualState) Model {
 	m.Manual = state
@@ -132,6 +143,7 @@ func (m Model) enterManualEdit(sr *storage.SavedRequest) Model {
 
 func (m Model) exitManual() Model {
 	m.Mode = ModeBrowse
+	m.Manual.ShowSaveDialog = false // an open dialog takes "q" as text
 	m.Viewer = responseViewer{}
 	return m
 }

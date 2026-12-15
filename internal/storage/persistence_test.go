@@ -209,7 +209,7 @@ func TestDeleteCustomTagRemovesTagAndReportsMissing(t *testing.T) {
 	if err := s.AddCustomTag(CustomTag{Name: "billing"}); err != nil {
 		t.Fatal(err)
 	}
-	ok, err := s.DeleteCustomTag("billing")
+	ok, err := s.DeleteCustomTag("", "billing")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestDeleteCustomTagRemovesTagAndReportsMissing(t *testing.T) {
 		t.Errorf("expected tag removed, got %+v", s.LoadSavedRequests().CustomTags)
 	}
 
-	ok, err = s.DeleteCustomTag("nonexistent")
+	ok, err = s.DeleteCustomTag("", "nonexistent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestRenameCustomTagUpdatesTagAndItsRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	renamed, err := s.RenameCustomTag("billing", "finance")
+	renamed, err := s.RenameCustomTag("", "billing", "finance")
 	if err != nil || !renamed {
 		t.Fatalf("expected rename to succeed: %v", err)
 	}
@@ -303,13 +303,13 @@ func TestRenameCustomTagRejectsConflictsAndNoop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if ok, err := s.RenameCustomTag("billing", "finance"); err != nil || ok {
+	if ok, err := s.RenameCustomTag("", "billing", "finance"); err != nil || ok {
 		t.Errorf("expected rename to a name already in use to be rejected")
 	}
-	if ok, err := s.RenameCustomTag("billing", "billing"); err != nil || ok {
+	if ok, err := s.RenameCustomTag("", "billing", "billing"); err != nil || ok {
 		t.Errorf("expected unchanged rename to be a no-op")
 	}
-	if ok, err := s.RenameCustomTag("billing", ""); err != nil || ok {
+	if ok, err := s.RenameCustomTag("", "billing", ""); err != nil || ok {
 		t.Errorf("expected empty new name to be rejected")
 	}
 }

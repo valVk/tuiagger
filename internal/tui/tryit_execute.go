@@ -28,7 +28,7 @@ func (m Model) execute(ep *openapi.ParsedEndpoint) (Model, tea.Cmd) {
 func (m Model) quickExecute(ep *openapi.ParsedEndpoint) (Model, tea.Cmd) {
 	var override storage.EndpointOverride
 	if m.Store != nil {
-		if saved := m.Store.GetEndpointOverride(string(ep.Method), ep.Path); saved != nil {
+		if saved := m.Store.GetEndpointOverride(string(ep.Method), overridePath(ep)); saved != nil {
 			override = *saved
 		}
 	}
@@ -39,6 +39,7 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 	// The edit state stays mutable while the request runs.
 	override.Params = maps.Clone(override.Params)
 
+	spec, server := m.specOf(ep.CollectionID)
 	req := runner.Request{
 		Name:         endpointKey(ep),
 		Method:       string(ep.Method),
@@ -50,8 +51,10 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 		Body:         override.Body,
 		ContentType:  override.ContentType,
 		Accept:       m.acceptFor(ep),
-		Servers:      m.Spec.Spec.Servers,
-		Server:       m.SelectedServer,
+		Servers:      spec.Spec.Servers,
+		Server:       server,
+		CollectionID: ep.CollectionID,
+		Public:       isPublic(ep.Operation),
 		Security:     ep.Operation.Security,
 		Extras:       override.Extras,
 	}
@@ -65,10 +68,10 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 		req.Servers, req.Server = ep.Operation.Servers, 0
 	}
 	if req.Security == nil { // an empty list means "no auth", not "inherit"
-		req.Security = m.Spec.Spec.Security
+		req.Security = spec.Spec.Security
 	}
-	if m.Spec.Spec.Components != nil {
-		req.Schemes = m.Spec.Spec.Components.SecuritySchemes
+	if spec.Spec.Components != nil {
+		req.Schemes = spec.Spec.Components.SecuritySchemes
 	}
 	// The override keeps "" for the default content type, see
 	// rawContentType.
@@ -87,6 +90,10 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 	return m.start(endpointItemID(ep), req, func() error { return saveOverride(store, ep, override) })
 }
 
+// isPublic reports whether the spec says an operation needs no credentials,
+// rather than saying nothing about it.
+func isPublic(op *openapi.Operation) bool { return op.Security != nil && len(op.Security) == 0 }
+
 // saveOverride stores an endpoint's override, or removes it when nothing is
 // left in it: an endpoint is marked as "*saved params" only if the user
 // changed something.
@@ -94,7 +101,7 @@ func saveOverride(store *storage.Store, ep *openapi.ParsedEndpoint, override sto
 	if store == nil {
 		return nil
 	}
-	return store.UpdateEndpointOverride(string(ep.Method), ep.Path, func(o *storage.EndpointOverride) bool {
+	return store.UpdateEndpointOverride(string(ep.Method), overridePath(ep), func(o *storage.EndpointOverride) bool {
 		*o = override
 		return !isEmptyOverride(override)
 	})

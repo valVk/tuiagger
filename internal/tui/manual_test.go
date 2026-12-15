@@ -404,8 +404,8 @@ func TestSavedRequestQuickExecuteSendsRealHTTPRequest(t *testing.T) {
 
 	// A freshly created tag starts collapsed (matches TS) — expand it so
 	// the saved-request row is reachable, same as saveOneRequest does.
-	if !m.ExpandedTags["default"] {
-		m.toggleTag("default")
+	if !m.ExpandedTags[listGroup{Tag: "default"}] {
+		m.toggleTag(listGroup{Tag: "default"})
 	}
 
 	item := findSavedRequestItem(m)
@@ -468,7 +468,7 @@ func TestManualSaveWithNewTag(t *testing.T) {
 	m = step(m, "enter") // -> tag focus
 	// Cycle past every existing tag ("default" + spec tags) to reach the
 	// new-tag slot at the end of the list.
-	for i := 0; i < len(m.Manual.SaveDialog.Tags); i++ {
+	for i := 0; i < len(m.Manual.SaveDialog.target().Tags); i++ {
 		m = step(m, "right")
 	}
 	if !m.Manual.SaveDialog.NewTagMode {
@@ -510,8 +510,8 @@ func saveOneRequest(t *testing.T, m Model, name, path string) Model {
 	// A freshly created tag starts collapsed — matches TS's expandedTags,
 	// which is seeded once at mount and never auto-includes tags that show
 	// up later. Expand it so the saved-request row is reachable.
-	if !m.ExpandedTags["default"] {
-		m.toggleTag("default")
+	if !m.ExpandedTags[listGroup{Tag: "default"}] {
+		m.toggleTag(listGroup{Tag: "default"})
 	}
 	return m
 }
@@ -536,7 +536,7 @@ func TestSavedRequestAppearsInFlatListAndCanBeEditedAndDeleted(t *testing.T) {
 	m = step(m, "esc") // discard edit, back to browse
 
 	m.LeftIndex = indexOf(m.FlatList, findSavedRequestItem(m))
-	m = step(m, "D")
+	m = step(m, "D", "y")
 	if len(m.Store.LoadSavedRequests().Requests) != 0 {
 		t.Errorf("expected 'D' to delete the saved request")
 	}
@@ -554,18 +554,27 @@ func indexOf(list []FlatListItem, item *FlatListItem) int {
 	return -1
 }
 
-func TestManualDeleteEditingRequestWithDKey(t *testing.T) {
+func TestManualDeleteEditingRequestAsks(t *testing.T) {
 	m := modelWithStore(t)
 	m = saveOneRequest(t, m, "Ping", "/ping")
 	item := findSavedRequestItem(m)
 	m.LeftIndex = indexOf(m.FlatList, item)
 	m = step(m, "E")
-	m = step(m, "d")
+	if m = step(m, "d"); len(m.Store.LoadSavedRequests().Requests) != 1 || m.DeleteConfirm != nil {
+		t.Fatal("d deletes the request")
+	}
+	if m = step(m, "D"); !strings.Contains(screen(m), "Delete the saved request Ping? y / n") {
+		t.Errorf("no question:\n%s", screen(m))
+	}
+	if m = step(m, "n"); m.Mode != ModeManual || len(m.Store.LoadSavedRequests().Requests) != 1 {
+		t.Fatal("n does not keep the request")
+	}
+	m = step(m, "D", "y")
 	if m.Mode != ModeBrowse {
 		t.Errorf("expected return to browse after deleting editing request")
 	}
 	if len(m.Store.LoadSavedRequests().Requests) != 0 {
-		t.Errorf("expected saved request deleted via manual-mode 'd'")
+		t.Errorf("expected saved request deleted via manual-mode 'D'")
 	}
 }
 
@@ -647,11 +656,11 @@ func TestDeleteCustomTagRequiresConfirmation(t *testing.T) {
 	m.LeftIndex = idx
 
 	m = step(m, "D")
-	if m.TagDeleteConfirm != "mytag" {
-		t.Fatalf("expected delete confirmation pending, got %q", m.TagDeleteConfirm)
+	if m.DeleteConfirm == nil || m.DeleteConfirm.TagName != "mytag" {
+		t.Fatalf("expected delete confirmation pending, got %v", m.DeleteConfirm)
 	}
 	m = step(m, "n")
-	if m.TagDeleteConfirm != "" {
+	if m.DeleteConfirm != nil {
 		t.Errorf("expected confirmation cleared after 'n'")
 	}
 	if !m.isCustomTag("mytag") {

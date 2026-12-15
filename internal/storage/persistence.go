@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,7 +127,15 @@ func (s *Store) LoadSavedRequests() SavedRequestsStore {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		path = s.legacySavedRequestsPath()
 	}
-	return loadJSON(path, defaultSavedRequestsStore())
+	store := loadJSON(path, defaultSavedRequestsStore())
+	// A request saved while another tuiagger deleted its collection.
+	for i := range store.Requests {
+		r := &store.Requests[i]
+		if r.CollectionID != "" && store.collection(r.CollectionID) == nil {
+			r.CollectionID, r.Tag = "", cmp.Or(r.Tag, "default")
+		}
+	}
+	return store
 }
 
 func (s *Store) updateSavedRequests(change func(*SavedRequestsStore) bool) error {
@@ -181,7 +190,9 @@ func (s *Store) DeleteSavedRequest(id string) (bool, error) {
 
 func (s *Store) AddCustomTag(tag CustomTag) error {
 	return s.updateSavedRequests(func(store *SavedRequestsStore) bool {
-		if slices.ContainsFunc(store.CustomTags, func(t CustomTag) bool { return t.Name == tag.Name }) {
+		if slices.ContainsFunc(store.CustomTags, func(t CustomTag) bool {
+			return t.Name == tag.Name && t.CollectionID == tag.CollectionID
+		}) {
 			return false
 		}
 		store.CustomTags = append(store.CustomTags, tag)
@@ -191,25 +202,26 @@ func (s *Store) AddCustomTag(tag CustomTag) error {
 
 // RenameCustomTag renames a custom tag and every saved request tagged with
 // it, matching useSavedRequests.ts's renameTag: refuses empty/unchanged
-// names and names already in use by another tag or request.
-func (s *Store) RenameCustomTag(oldName, newName string) (bool, error) {
+// names and names already in use by another tag or request. collectionID is
+// "" or the collection the tag is a folder of.
+func (s *Store) RenameCustomTag(collectionID, oldName, newName string) (bool, error) {
 	if newName == "" || oldName == newName {
 		return false, nil
 	}
 	renamed := false
 	err := s.updateSavedRequests(func(store *SavedRequestsStore) bool {
-		if slices.ContainsFunc(store.CustomTags, func(t CustomTag) bool { return t.Name == newName }) ||
-			slices.ContainsFunc(store.Requests, func(r SavedRequest) bool { return r.Tag == newName }) {
+		if slices.ContainsFunc(store.CustomTags, func(t CustomTag) bool { return t.CollectionID == collectionID && t.Name == newName }) ||
+			slices.ContainsFunc(store.Requests, func(r SavedRequest) bool { return r.CollectionID == collectionID && r.Tag == newName }) {
 			return false
 		}
 		now := time.Now().UTC().Format(time.RFC3339)
 		for i := range store.CustomTags {
-			if store.CustomTags[i].Name == oldName {
+			if store.CustomTags[i].CollectionID == collectionID && store.CustomTags[i].Name == oldName {
 				store.CustomTags[i].Name = newName
 			}
 		}
 		for i := range store.Requests {
-			if store.Requests[i].Tag == oldName {
+			if store.Requests[i].CollectionID == collectionID && store.Requests[i].Tag == oldName {
 				store.Requests[i].Tag = newName
 				store.Requests[i].UpdatedAt = now
 			}
@@ -220,12 +232,19 @@ func (s *Store) RenameCustomTag(oldName, newName string) (bool, error) {
 	return renamed && err == nil, err
 }
 
-func (s *Store) DeleteCustomTag(tagName string) (bool, error) {
+// DeleteCustomTag removes a tag. Requests in a collection's folder move out
+// of it.
+func (s *Store) DeleteCustomTag(collectionID, tagName string) (bool, error) {
 	deleted := false
 	err := s.updateSavedRequests(func(store *SavedRequestsStore) bool {
 		before := len(store.CustomTags)
-		store.CustomTags = slices.DeleteFunc(store.CustomTags, func(t CustomTag) bool { return t.Name == tagName })
+		store.CustomTags = slices.DeleteFunc(store.CustomTags, func(t CustomTag) bool { return t.CollectionID == collectionID && t.Name == tagName })
 		deleted = len(store.CustomTags) < before
+		for i := range store.Requests {
+			if r := &store.Requests[i]; collectionID != "" && r.CollectionID == collectionID && r.Tag == tagName {
+				r.Tag, deleted = "", true
+			}
+		}
 		return deleted
 	})
 	return deleted && err == nil, err

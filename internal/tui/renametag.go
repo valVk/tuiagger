@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -12,15 +13,17 @@ import (
 // matching App.tsx's RenameTagState (rendered as its own mode rather than
 // inline in the list row, per HANDOFF.md's noted adaptation).
 type renameTagState struct {
-	TagName string
-	Input   textinput.Model
+	// CollectionID is set if the tag is a collection's folder.
+	CollectionID string
+	TagName      string
+	Input        textinput.Model
 }
 
-func (m Model) enterRenameTag(tagName string) Model {
+func (m Model) enterRenameTag(tag listGroup) Model {
 	input := textinput.New()
-	input.SetValue(tagName)
+	input.SetValue(tag.Tag)
 	input.Focus()
-	m.RenameTag = renameTagState{TagName: tagName, Input: input}
+	m.RenameTag = renameTagState{CollectionID: tag.CollectionID, TagName: tag.Tag, Input: input}
 	m.Mode = ModeRenameTag
 	return m
 }
@@ -59,8 +62,15 @@ func (m Model) handleRenameTagKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case renameTagCommitted:
 		newName := strings.TrimSpace(m.RenameTag.Input.Value())
 		if newName != "" && newName != m.RenameTag.TagName && m.Store != nil {
-			_, err := m.Store.RenameCustomTag(m.RenameTag.TagName, newName)
+			renamed, err := m.Store.RenameCustomTag(m.RenameTag.CollectionID, m.RenameTag.TagName, newName)
 			m = m.reportSave(err)
+			if renamed {
+				group := listGroup{m.RenameTag.CollectionID, newName}
+				m.ExpandedTags = maps.Clone(m.ExpandedTags)
+				m.ExpandedTags[group] = m.ExpandedTags[listGroup{group.CollectionID, m.RenameTag.TagName}]
+			} else if err == nil {
+				m.Notice = newName + " already exists"
+			}
 		}
 		m.Mode = ModeBrowse
 		return m.refreshSavedRequests(), nil

@@ -192,7 +192,7 @@ func TestManualAuthAndPathParamsAreSaved(t *testing.T) {
 	if !strings.Contains(strings.Join(m.renderManualLines(100), "\n"), "tok-1") {
 		t.Error("response missing in the builder")
 	}
-	m = m.saveManualRequest("item", "default")
+	m = m.saveManualRequest("item", listGroup{Tag: "default"})
 	saved := m.Store.LoadSavedRequests().Requests[0]
 	if len(saved.PathParams) != 1 || saved.Auth == nil || saved.Auth.Value != "{{tk}}" {
 		t.Errorf("saved %+v", saved)
@@ -367,5 +367,72 @@ func TestNewScreensFitTerminal(t *testing.T) {
 				t.Errorf("%s at %dx%d is %dx%d", name, size.Width, size.Height, w, h)
 			}
 		}
+	}
+}
+
+func TestQuitAfterSavingRequest(t *testing.T) {
+	m, _ := collectionModel(t)
+	m = step(selectRow(t, m, "Pay"), "m", "p")
+	m = step(typeText(m, "/a"), "enter", "s")
+	m = step(typeText(m, "two"), "enter", "enter", "enter")
+	selectRow(t, m, "two")
+	if m = step(m, "q"); !m.Quitting {
+		t.Error("q does nothing after saving a request")
+	}
+}
+
+func TestDisableAddedParameter(t *testing.T) {
+	for _, mode := range []string{"m", "t"} {
+		m := endpointWithParamsModel(t)
+		m = step(m, mode)
+		added := func() []storage.CustomParameter {
+			if mode == "m" {
+				return m.Manual.Params
+			}
+			return m.TryIt.CustomParams
+		}
+		if mode == "t" {
+			for range sortedParameters(m.TryIt.Endpoint.Operation.Parameters) {
+				m = step(m, "j")
+			}
+		}
+		m = step(typeText(step(m, "i"), "q"), "tab")
+		m = step(typeText(m, "1"), "enter", "k", "j")
+		if len(added()) != 1 || !added()[0].Enabled {
+			t.Fatalf("%s: %+v", mode, added())
+		}
+		for _, want := range []bool{false, true} {
+			// Adding may leave the cursor on the add row.
+			if mode == "m" {
+				m.Manual.ParamCursor = 0
+			} else {
+				m.TryIt.ParamCursor = len(sortedParameters(m.TryIt.Endpoint.Operation.Parameters))
+			}
+			if m = step(m, "d"); added()[0].Enabled != want {
+				t.Errorf("%s: enabled is not %v", mode, want)
+			}
+		}
+	}
+}
+
+func TestDeleteEnvironmentAsks(t *testing.T) {
+	m := modelWithStore(t)
+	m.Store.AddEnvironment("dev")
+	m.Store.AddEnvironment("prod")
+	m = step(m, "i")
+	for m.Info.Section != infoEnvironments {
+		m = step(m, "tab")
+	}
+	m = step(m, "j", "x")
+	if !strings.Contains(screen(m), "Delete the environment prod with its variables? y / n") {
+		t.Errorf("no question:\n%s", screen(m))
+	}
+	m = step(m, "tab", "esc")
+	if !m.ShowInfo || m.Info.Section != infoEnvironments || len(m.Store.LoadEnvironments().Environments) != 2 {
+		t.Fatal("esc does not just cancel the question")
+	}
+	m = step(m, "x", "y")
+	if envs := m.Store.LoadEnvironments().Environments; len(envs) != 1 || envs[0].Name != "dev" {
+		t.Errorf("%+v", envs)
 	}
 }

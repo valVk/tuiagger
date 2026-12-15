@@ -123,7 +123,7 @@ func (m Model) enterTryIt() Model {
 		DisabledParams: map[string]bool{},
 	}
 	if m.Store != nil {
-		if override := m.Store.GetEndpointOverride(string(ep.Method), ep.Path); override != nil {
+		if override := m.Store.GetEndpointOverride(string(ep.Method), overridePath(ep)); override != nil {
 			state.ParamValues = maps.Clone(override.Params)
 			for _, d := range override.DisabledParams {
 				state.DisabledParams[d] = true
@@ -336,7 +336,7 @@ func mergeCustomParams(headers, others []storage.CustomParameter) []storage.Cust
 
 func (m Model) resetOverride(ep *openapi.ParsedEndpoint) Model {
 	if m.Store != nil {
-		_, err := m.Store.DeleteEndpointOverride(string(ep.Method), ep.Path)
+		_, err := m.Store.DeleteEndpointOverride(string(ep.Method), overridePath(ep))
 		m = m.reportSave(err)
 	}
 	m.TryIt.ParamValues = map[string]string{}

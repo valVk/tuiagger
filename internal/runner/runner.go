@@ -72,7 +72,50 @@ type Request struct {
 	Credentials map[string]string
 	Auth        *storage.RequestAuth
 
+	// CollectionID names the collection the request belongs to. Whoever
+	// runs the request looks it up, like Credentials; nil means it has none.
+	CollectionID string
+	Collection   *storage.Collection
+	// Global is the project's main API. Requests in a collection share its
+	// credentials, as long as they go to its server.
+	Global Global
+
+	// Public marks an operation documented to need no credentials.
+	Public bool
+
 	storage.Extras
+}
+
+// Global is the part of the project's main API that collections share.
+type Global struct {
+	Schemes map[string]openapi.SecurityScheme
+	Servers []openapi.Server
+	Server  int
+	// baseURL is Servers resolved without the collection's variables.
+	baseURL string
+}
+
+// GlobalOf describes the main API with the selected server.
+func GlobalOf(spec *openapi.Spec, server int) Global {
+	g := Global{Servers: spec.Servers, Server: server}
+	if spec.Components != nil {
+		g.Schemes = spec.Components.SecuritySchemes
+	}
+	return g
+}
+
+// LoadSpec reads a collection's spec, nil if it has none.
+func LoadSpec(store *storage.Store, c storage.Collection) (*openapi.ParsedSpec, error) {
+	path := store.CollectionSpecPath(c)
+	if path == "" {
+		return nil, nil
+	}
+	data, err := openapi.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	// Relative servers and $refs are relative to where it came from.
+	return openapi.Parse(data, c.Source)
 }
 
 // FromSaved prepares a saved or manual request against a spec.
@@ -81,7 +124,7 @@ func FromSaved(name string, saved storage.ManualRequestState, spec *openapi.Spec
 		Name: name, Method: saved.Method, Path: saved.Path, CustomParams: CustomParams(saved),
 		Body: saved.Body, ContentType: saved.ContentType,
 		Servers: spec.Servers, Server: server,
-		Security: spec.Security, Credentials: credentials, Auth: saved.Auth, Extras: saved.Extras,
+		Security: spec.Security, Credentials: credentials, Auth: saved.Auth, CollectionID: saved.CollectionID, Extras: saved.Extras,
 	}
 	if req.Method == "" {
 		req.Method = "GET"
@@ -130,12 +173,14 @@ type Result struct {
 	Name     string
 	Response *request.Response
 	Curl     string
-	// Set and Unset are changes to make to the environment called EnvName.
-	EnvName string
-	Set     map[string]string
-	Unset   []string
-	Console []string
-	Tests   []Test
+	// Set and Unset are changes to make to the environment called EnvName,
+	// or to the collection if there is none.
+	EnvName      string
+	CollectionID string
+	Set          map[string]string
+	Unset        []string
+	Console      []string
+	Tests        []Test
 	// ScriptError is why the post-response script stopped early.
 	ScriptError string
 	History     storage.HistoryEntry
@@ -158,18 +203,37 @@ func (r Result) ApplyEnvironment(store *storage.Store) error {
 	if len(r.Set) == 0 && len(r.Unset) == 0 {
 		return nil
 	}
-	if r.EnvName != "" && store != nil {
-		if err := store.UpdateEnvironment(r.EnvName, r.Set, r.Unset); !errors.Is(err, storage.ErrNotFound) {
-			return err
-		}
+	return StoreVariables(store, r.EnvName, r.CollectionID, r.Set, r.Unset)
+}
+
+// StoreVariables changes the environment called envName or, if that is
+// empty, the collection.
+func StoreVariables(store *storage.Store, envName, collectionID string, set map[string]string, unset []string) error {
+	err := storage.ErrNotFound
+	switch {
+	case store == nil:
+	case envName != "":
+		err = store.UpdateEnvironment(envName, set, unset)
+	case collectionID != "":
+		err = store.UpdateCollectionVariables(collectionID, set, unset)
 	}
-	return fmt.Errorf("no active environment to store %s in", strings.Join(slices.Sorted(maps.Keys(r.Set)), ", "))
+	if errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("no active environment to store %s in", strings.Join(slices.Sorted(maps.Keys(set)), ", "))
+	}
+	return err
 }
 
 // Run executes req. Failures are part of the result.
 func Run(ctx context.Context, client request.HTTPClient, env Environment, req Request) Result {
 	result := Result{Name: req.Name, EnvName: env.Name}
-	vars := newVariables(env.Vars)
+	values := map[string]string{}
+	if req.Collection != nil {
+		result.CollectionID = req.Collection.ID
+		maps.Copy(values, req.Collection.Variables)
+	}
+	maps.Copy(values, env.Vars)
+	vars := newVariables(values)
+	req.Global.baseURL = ResolveBaseURL(req.Global.Servers, req.Global.Server, env.Vars)
 	result.History = storage.HistoryEntry{ManualRequestState: req.asManual()}
 
 	result.Response, result.Curl = result.send(ctx, client, env, req, vars)
@@ -217,7 +281,8 @@ func (r *Result) send(ctx context.Context, client request.HTTPClient, env Enviro
 	if err != nil {
 		return fail(err)
 	}
-	if len(schemes) > 0 && r.History.Auth == nil {
+	// What a collection defines stays there, to apply when it is run again.
+	if len(schemes) > 0 && r.History.Auth == nil && (req.Collection == nil || req.Collection.Auth == nil) {
 		r.History.Auth = &storage.RequestAuth{Type: storage.AuthSchemes, Schemes: schemes}
 	}
 	return request.Execute(request.WithContext(ctx, client), spec)
@@ -299,8 +364,12 @@ func (r *Result) build(req Request, envVars map[string]string) (request.Spec, []
 		Problems:     collector.Problems(),
 	}
 
-	if req.Auth != nil && req.Auth.Type != storage.AuthSchemes {
-		spec.OperationSecurity, spec.SecuritySchemes, spec.AuthCredentials = ownAuth(*req.Auth, envVars)
+	auth := req.Auth
+	if auth == nil && req.Collection != nil && !req.Public {
+		auth = req.Collection.Auth
+	}
+	if auth != nil && auth.Type != storage.AuthSchemes {
+		spec.OperationSecurity, spec.SecuritySchemes, spec.AuthCredentials = ownAuth(*auth, envVars)
 		return spec, nil, nil
 	}
 	spec.SecuritySchemes = req.Schemes
@@ -308,32 +377,49 @@ func (r *Result) build(req Request, envVars map[string]string) (request.Spec, []
 	for name, credential := range req.Credentials {
 		spec.AuthCredentials[name] = request.Interpolate(credential, envVars)
 	}
-	if req.Auth != nil {
+	if auth != nil {
 		requirement := openapi.SecurityRequirement{}
-		for _, name := range req.Auth.Schemes {
+		for _, name := range auth.Schemes {
 			requirement[name] = nil
 		}
 		spec.OperationSecurity = []openapi.SecurityRequirement{requirement}
+		// Schemes picked for or in a collection are the global ones.
+		spec.SecuritySchemes = maps.Clone(req.Schemes)
+		if spec.SecuritySchemes == nil {
+			spec.SecuritySchemes = map[string]openapi.SecurityScheme{}
+		}
+		maps.Copy(spec.SecuritySchemes, req.Global.Schemes)
 		return spec, request.ChosenSchemes(spec), nil
 	}
 	spec.OperationSecurity = req.Security
 	schemes := request.ChosenSchemes(spec)
-	// An absolute URL may point anywhere; the spec's credentials belong to
-	// its own servers.
-	if host, other := otherHost(base, path); other && len(schemes) > 0 {
+	// An absolute URL may point anywhere, and so may a collection's servers;
+	// the global credentials belong to the main API's server.
+	home := base
+	if req.Collection != nil {
+		home = req.Global.baseURL
+	}
+	if host, other := OtherHost(home, base, path); other && len(schemes) > 0 {
 		spec.OperationSecurity = nil
-		r.log("The spec's credentials are not sent to " + host + ". Set this request's own auth if it needs any.")
+		r.log("The global credentials are not sent to " + host + ". Set the request's or its collection's own auth if it needs any.")
 		return spec, nil, nil
 	}
 	return spec, schemes, nil
 }
 
-func otherHost(base, path string) (string, bool) {
+// OtherHost reports whether a request leaves the server at home, and for
+// where. path is relative to base, or a URL of its own.
+func OtherHost(home, base, path string) (string, bool) {
 	target, err := url.Parse(strings.TrimPrefix(path, "/"))
 	if err != nil || target.Host == "" {
-		return "", false
+		if home == base {
+			return "", false
+		}
+		if target, err = url.Parse(base); err != nil {
+			return base, true
+		}
 	}
-	server, err := url.Parse(base)
+	server, err := url.Parse(home)
 	return target.Host, err != nil || server.Host != target.Host || server.Scheme != target.Scheme
 }
 
@@ -358,7 +444,7 @@ func ownAuth(auth storage.RequestAuth, envVars map[string]string) ([]openapi.Sec
 // parameters turned into plain rows.
 func (req *Request) asManual() storage.ManualRequestState {
 	out := storage.ManualRequestState{
-		Method: strings.ToUpper(req.Method), Path: req.Path, Body: req.Body, ContentType: req.ContentType, Auth: req.Auth, Extras: req.Extras,
+		Method: strings.ToUpper(req.Method), Path: req.Path, Body: req.Body, ContentType: req.ContentType, Auth: req.Auth, CollectionID: req.CollectionID, Extras: req.Extras,
 	}
 	params := slices.Clone(req.CustomParams)
 	var cookies []string

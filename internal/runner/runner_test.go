@@ -101,7 +101,7 @@ func TestPostScriptTestsAndCaptures(t *testing.T) {
 			});
 			pm.test("fails", () => pm.expect(1).to.equal(2));
 			pm.test("not ok", () => pm.response.to.not.be.ok);
-			tests["old api"] = responseCode.code === 201;
+			pm.test("old api", () => pm.response.to.have.status(201));
 			pm.environment.set("id", pm.response.json().items[0].id);
 			pm.environment.unset("stale");
 			if (pm.environment.get("token") !== "abc") throw new Error("captures run first");`,
@@ -142,7 +142,7 @@ func TestScriptsAreContained(t *testing.T) {
 		"syntax error":    `this is not js`,
 		"thrown":          "\n throw new Error('boom')",
 		"no file access":  `require("fs")`,
-		"no network":      `pm.sendRequest("http://example.com")`,
+		"no network":      `fetch("http://example.com")`,
 		"attaching files": `pm.request.body.raw = "a=@` + secret + `"`,
 	} {
 		req := srv.request(Request{Body: "a=b", ContentType: bodyformat.Multipart, Extras: storage.Extras{PreScript: source}})
