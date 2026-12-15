@@ -12,10 +12,12 @@ const (
 	ItemEndpoint
 	ItemSavedRequest
 	ItemCollection
+	// ItemMain is the main spec, listed like a collection next to others.
+	ItemMain
 )
 
 // listGroup is an expandable row: a tag, a collection (Tag is ""), or a
-// collection's folder.
+// collection's folder. The zero value is the main spec.
 type listGroup struct{ CollectionID, Tag string }
 
 // FlatListItem is one row of the left panel's flattened tag/endpoint/saved-
@@ -36,6 +38,9 @@ func (i FlatListItem) group() listGroup { return listGroup{i.CollectionID, i.Tag
 // listContent is what the left panel lists: the spec's and custom tags,
 // then the collections.
 type listContent struct {
+	// Main is the title of the row the tags are in, or "" if they are at the
+	// top level because there are no collections.
+	Main        string
 	Tags        []string
 	Endpoints   map[listGroup][]openapi.ParsedEndpoint
 	Saved       map[listGroup][]storage.SavedRequest
@@ -65,8 +70,13 @@ func (c listContent) rows(expanded map[listGroup]bool) []FlatListItem {
 		}
 		addSaved(group)
 	}
-	for _, tag := range c.Tags {
-		addTag("tag-"+tag, listGroup{Tag: tag})
+	if c.Main != "" {
+		items = append(items, FlatListItem{Type: ItemMain, ID: mainItemID})
+	}
+	if c.Main == "" || expanded[listGroup{}] {
+		for _, tag := range c.Tags {
+			addTag("tag-"+tag, listGroup{Tag: tag})
+		}
 	}
 	for _, collection := range c.Collections {
 		id := collection.ID
@@ -103,9 +113,13 @@ func (c listContent) matching(terms []string) (listContent, map[listGroup]bool) 
 		return expanded[group]
 	}
 	for _, tag := range c.Tags {
-		if filter(listGroup{Tag: tag}, "") {
+		if filter(listGroup{Tag: tag}, c.Main) {
 			out.Tags = append(out.Tags, tag)
 		}
+	}
+	if len(out.Tags) > 0 || matchesAll(terms, c.Main) {
+		out.Main = c.Main
+		expanded[listGroup{}] = true
 	}
 	for _, collection := range c.Collections {
 		own := listGroup{CollectionID: collection.ID}
@@ -123,6 +137,8 @@ func (c listContent) matching(terms []string) (listContent, map[listGroup]bool) 
 	}
 	return out, expanded
 }
+
+const mainItemID = "main"
 
 func collectionItemID(id string) string { return "collection-" + id }
 

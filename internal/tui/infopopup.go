@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/openapi"
 )
 
@@ -34,10 +36,9 @@ type infoPopupState struct {
 	Problems     problemsPanelState
 }
 
-func newInfoPopupState(selectedServer int) infoPopupState {
+func newInfoPopupState() infoPopupState {
 	return infoPopupState{
 		Section:      infoServers,
-		Servers:      serversPanelState{Cursor: selectedServer},
 		Auth:         newAuthPanelState(),
 		Environments: newEnvironmentsPanelState(),
 	}
@@ -46,8 +47,23 @@ func newInfoPopupState(selectedServer int) infoPopupState {
 // enterInfo opens the info popup, matching App.tsx's 'i' handler.
 func (m Model) enterInfo() Model {
 	m.ShowInfo = true
-	m.Info = newInfoPopupState(m.SelectedServer)
+	m.Info = newInfoPopupState()
+	// Start at what is selected in the list.
+	id := m.currentCollectionID()
+	m.Info.Servers.Cursor = max(slices.IndexFunc(m.serverRows(), func(r serverRow) bool { return r.ID == id && r.Active }), 0)
+	m.Info.Auth.Cursor = max(slices.IndexFunc(m.authRows(), func(r authRow) bool { return r.ID == id }), 0)
 	m.Info.Environments = m.Info.Environments.reload(m.Store)
+	return m
+}
+
+// enterMainAuth opens the info popup at the main spec's auth.
+func (m Model) enterMainAuth() Model {
+	if len(authSchemeNames(m.Spec)) == 0 {
+		m.Notice = m.mainTitle() + " declares no auth schemes; a saved request can have its own auth"
+		return m
+	}
+	m = m.enterInfo()
+	m.Info.Section = infoAuth
 	return m
 }
 
@@ -119,9 +135,10 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case infoServers:
 		var selected int
 		var closePopup bool
-		m.Info.Servers, selected, closePopup = m.Info.Servers.Update(key, m.servers())
-		if selected >= 0 {
-			m.SelectedServer = selected
+		rows := m.serverRows()
+		m.Info.Servers, selected, closePopup = m.Info.Servers.Update(key, rows)
+		if selected >= 0 && selected < len(rows) {
+			m = m.selectServer(rows[selected])
 		}
 		if closePopup {
 			m.ShowInfo = false
@@ -130,24 +147,28 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if key == "o" {
 			return m.enterOAuthForm(), nil
 		}
-		m.Info.Auth = m.Info.Auth.UpdateNav(key, authSchemeNames(m.Spec), m.Store)
+		var keys []string
+		for _, row := range m.authRows() {
+			keys = append(keys, row.key())
+		}
+		m.Info.Auth = m.Info.Auth.UpdateNav(key, keys, m.Store)
 	case infoEnvironments:
 		m.Info.Environments = m.Info.Environments.UpdateListKey(key, m.Store)
 	case infoSettings:
 		return m.handleSettingsKey(msg)
 	case infoProblems:
-		m.Info.Problems = m.Info.Problems.Update(key, len(m.Spec.Problems))
+		m.Info.Problems = m.Info.Problems.Update(key, len(m.specProblems()))
 	}
 	return m, nil
 }
 
 func (m Model) nextInfoSection() infoSection {
 	order := []infoSection{infoServers}
-	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
+	if len(m.authRows()) > 0 {
 		order = append(order, infoAuth)
 	}
 	order = append(order, infoEnvironments, infoSettings)
-	if len(m.Spec.Problems) > 0 {
+	if len(m.specProblems()) > 0 {
 		order = append(order, infoProblems)
 	}
 	for i, s := range order {
@@ -158,39 +179,25 @@ func (m Model) nextInfoSection() infoSection {
 	return infoServers
 }
 
-func (m Model) servers() []openapi.Server {
-	if len(m.Spec.Spec.Servers) == 0 {
-		return []openapi.Server{{URL: "http://localhost", Description: "Default"}}
-	}
-	return m.Spec.Spec.Servers
-}
-
 func (m Model) renderInfoPopup(height, width int) string {
 	var lines []string
 
-	header := boldStyle.Render(m.Spec.Spec.Info.Title) + dimStyle.Render("  v"+m.Spec.Spec.Info.Version+"  OpenAPI "+m.Spec.Spec.OpenAPI)
-	if m.CollectionName != "" {
-		header = yellowStyle.Bold(true).Render("["+m.CollectionName+"]  ") + header
-	}
-	lines = append(lines, header)
-	if m.Spec.Spec.Info.Description != "" {
-		lines = append(lines, renderMarkdown(m.Spec.Spec.Info.Description, width-4)...)
-	}
-
 	inner := max(width-4, 1)
-
-	info := m.Spec.Spec.Info
-	for _, fact := range [][]string{
-		{"contact", info.ContactName, info.ContactEmail, info.ContactURL},
-		{"license", info.LicenseName, info.LicenseURL},
-		{"terms", info.TermsOfService},
-	} {
-		if value := strings.Join(strings.Fields(strings.Join(fact[1:], " ")), " "); value != "" {
-			lines = append(lines, dimStyle.Render(fact[0]+": "+value))
-		}
+	project := ""
+	if m.CollectionName != "" {
+		project = yellowStyle.Bold(true).Render("[" + m.CollectionName + "]  ")
 	}
-	if docs := m.Spec.Spec.ExternalDocs; docs != nil {
-		lines = append(lines, dimStyle.Render("docs: "+docs.URL))
+	if groups := m.specGroups(); len(groups) > 1 {
+		// Each spec is described on its own row of the left panel.
+		var titles []string
+		for _, g := range groups {
+			titles = append(titles, g.Title)
+		}
+		lines = append(lines, project+boldStyle.Render(strings.Join(titles, ", ")))
+	} else {
+		info := m.Spec.Spec.Info
+		lines = append(lines, project+boldStyle.Render(info.Title)+dimStyle.Render("  v"+info.Version+"  OpenAPI "+m.Spec.Spec.OpenAPI))
+		lines = append(lines, renderSpecInfo(m.Spec.Spec, inner)...)
 	}
 
 	activeStart := 0
@@ -201,19 +208,27 @@ func (m Model) renderInfoPopup(height, width int) string {
 		}
 		lines = append(lines, content...)
 	}
-	section(infoServers, m.Info.Servers.View(m.servers(), m.SelectedServer, m.Info.Section == infoServers, inner))
-	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
-		section(infoAuth, m.Info.Auth.View(m.Spec, m.Store, m.Info.Section == infoAuth, inner))
+	section(infoServers, m.Info.Servers.View(m.serverRows(), m.Info.Section == infoServers, inner))
+	if rows := m.authRows(); len(rows) > 0 {
+		section(infoAuth, m.Info.Auth.View(rows, m.Store, m.Info.Section == infoAuth, inner))
 	}
 	section(infoEnvironments, m.Info.Environments.View(m.Info.Section == infoEnvironments, inner))
 	section(infoSettings, m.Info.Settings.View(m.Settings, m.Info.Section == infoSettings, inner))
-	if len(m.Spec.Problems) > 0 {
-		section(infoProblems, m.Info.Problems.View(m.Spec.Problems, m.Info.Section == infoProblems, inner))
+	if problems := m.specProblems(); len(problems) > 0 {
+		section(infoProblems, m.Info.Problems.View(problems, m.Info.Section == infoProblems, inner))
 	}
 
-	// Too tall for the terminal: start at the section being used.
+	// Too tall for the terminal: start at the section being used, or further
+	// down if its selected row would be out of sight.
 	if len(lines) > height {
-		lines = lines[min(activeStart, len(lines)-height):]
+		start := min(activeStart, len(lines)-height)
+		for i := activeStart; i < len(lines); i++ {
+			if strings.HasPrefix(ansi.Strip(lines[i]), "> ") {
+				start = max(start, min(i-height/2, len(lines)-height))
+				break
+			}
+		}
+		lines = lines[start:]
 		lines = lines[:height]
 	}
 
@@ -224,4 +239,26 @@ func (m Model) renderInfoPopup(height, width int) string {
 		BorderStyle(lipgloss.DoubleBorder()).
 		BorderForeground(activeBorderColor).
 		Render(strings.Join(clipLines(lines, inner), "\n"))
+}
+
+// renderSpecInfo shows what a spec says about itself.
+func renderSpecInfo(spec *openapi.Spec, width int) []string {
+	var lines []string
+	info := spec.Info
+	if info.Description != "" {
+		lines = append(lines, renderMarkdown(info.Description, width)...)
+	}
+	for _, fact := range [][]string{
+		{"contact", info.ContactName, info.ContactEmail, info.ContactURL},
+		{"license", info.LicenseName, info.LicenseURL},
+		{"terms", info.TermsOfService},
+	} {
+		if value := strings.Join(strings.Fields(strings.Join(fact[1:], " ")), " "); value != "" {
+			lines = append(lines, dimStyle.Render(fact[0]+": "+value))
+		}
+	}
+	if docs := spec.ExternalDocs; docs != nil {
+		lines = append(lines, dimStyle.Render("docs: "+docs.URL))
+	}
+	return lines
 }

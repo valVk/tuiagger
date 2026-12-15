@@ -129,9 +129,10 @@ func (m Model) View() string {
 func (m Model) renderHeader() string {
 	title := "tuiagger"
 	version := ""
-	if m.Spec != nil {
-		title = m.Spec.Spec.Info.Title
-		version = m.Spec.Spec.Info.Version
+	// Of the spec that what is selected belongs to.
+	if spec, _ := m.specOf(m.currentCollectionID()); spec != nil {
+		title = spec.Spec.Info.Title
+		version = spec.Spec.Info.Version
 	}
 	left := boldStyle.Render(title)
 	if version != "" {
@@ -145,8 +146,10 @@ func (m Model) renderHeader() string {
 	if m.Settings.InsecureTLS {
 		right += lipgloss.NewStyle().Foreground(color5xx).Render("TLS not verified  ")
 	}
-	if m.Spec != nil && len(m.Spec.Problems) > 0 {
-		right += yellowStyle.Render(fmt.Sprintf("spec problems: %d  ", len(m.Spec.Problems)))
+	if m.Spec != nil {
+		if n := len(m.specProblems()); n > 0 {
+			right += yellowStyle.Render(fmt.Sprintf("spec problems: %d  ", n))
+		}
 	}
 	if name := runner.ActiveEnvironment(m.Store).Name; name != "" {
 		right += yellowStyle.Render("env: " + name + "  ")
@@ -187,7 +190,7 @@ func (m Model) renderStatusBar() string {
 		// the same dead hint earlier this session; see HANDOFF.md).
 		dynamicHints = []hint{
 			{"p", "path"}, {"m", "method"}, {"e", "execute"},
-			{"s", "save"}, {"Esc", "cancel"}, {"a", "auth"}, {"P", "paste curl"}, {"d", "delete"},
+			{"s", "save"}, {"Esc", "cancel"}, {"a", "auth"}, {"P", "paste curl"}, {"D", "delete"},
 		}
 	case m.Mode == ModeRenameTag || m.Mode == ModeCollectionPrompt || m.CollectionAuth.Form.Active:
 		dynamicHints = []hint{{"Enter", "save"}, {"Esc", "cancel"}}
@@ -274,12 +277,14 @@ func (m Model) renderRightPanel(height, width int) string {
 		lines = m.renderSavedRequestLines(item.SavedRequest, inner)
 	case item.Type == ItemCollection:
 		lines = m.renderCollectionLines(item.Collection, inner)
+	case item.Type == ItemMain:
+		lines = m.renderMainLines(inner)
 	}
 
 	visibleHeight := max(height-2, 1)
 	start := min(m.RightScroll, max(len(lines)-1, 0))
 	switch {
-	case cursorLine < 0:
+	case cursorLine < 0 || m.FreeScroll:
 		// no auto-follow target, e.g. browse mode — pure manual scroll.
 	case m.Mode == ModeTryIt && m.TryIt.BodyFocused && !m.TryIt.EditingBody:
 		// BODY focused but not yet being typed into: let 'j' (see

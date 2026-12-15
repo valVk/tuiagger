@@ -116,7 +116,7 @@ tuiagger import Shop ./shop.yaml ./payments.yaml    # the first spec of a new pr
 tuiagger import Shop https://example.com/mail.json  # add one later
 ```
 
-Every further spec becomes a collection with its own endpoints, auth, variables, server and saved requests. Inside the app, `I` asks for files or URLs at any time, and `N` creates an empty collection. They are listed below the main API's tags:
+Every further spec becomes a collection with its own endpoints, auth, variables, server and saved requests. Inside the app, `I` asks for files or URLs at any time, and `N` creates an empty collection. Next to collections, the main API is a collapsible group like them. Keys on a collection:
 
 | Key | Action |
 |-----|--------|
@@ -127,9 +127,9 @@ Every further spec becomes a collection with its own endpoints, auth, variables,
 | `R` / `D` | Rename / delete the collection |
 | `m` | New request in it |
 
-A request uses its own auth, else its collection's, else the global one from the info panel (`i`). Global credentials are only sent to the main API's server. Collection variables apply unless the active environment has the same ones.
+A request uses its own auth, else its collection's (`a`), else what its spec asks for. The info panel (`i`) lists the servers and auth schemes of every spec, each with a credential of its own. If a collection has none for a scheme, the main API's credential for the same scheme is used, but only on the main API's server. Collection variables apply unless the active environment has the same ones.
 
-Importing the same file or URL again updates the spec and keeps everything else. The "get token" form for OAuth is only available for global auth; a collection takes a token as its `bearer` auth.
+Importing the same file or URL again updates the spec and keeps everything else.
 
 ### Captures
 

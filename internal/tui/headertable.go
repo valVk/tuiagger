@@ -30,9 +30,8 @@ type headerTableState struct {
 
 // handleFocusedKey matches useHeadersNavigation.ts's non-insert-mode
 // branch: j/k move within the HEADERS table (NAME/VALUE rows + one
-// always-present add-new row), overflowing either boundary exits headers
-// focus entirely (TS's onTabOut/onTabBack both just clear headersFocused,
-// landing back on whichever PARAMETERS row was active before).
+// always-present add-new row). Moving past the last row exits to PARAMETERS
+// below; moving up stops at the first, rather than wrapping around.
 //
 // Returns the updated state and, only when headers actually changed
 // (delete/toggle), the merged CustomParams slice the caller should assign
@@ -48,11 +47,8 @@ func (h headerTableState) handleFocusedKey(msg tea.KeyMsg, headers, others []sto
 		}
 		return h, nil, nil
 	case "k", "up":
-		if h.Cursor > 0 {
-			h.Cursor--
-		} else {
-			h.Focused = false
-		}
+		// The first row is the top of the form, as the last one is its end.
+		h.Cursor = max(h.Cursor-1, 0)
 		return h, nil, nil
 	case "tab", "esc":
 		h.Focused = false

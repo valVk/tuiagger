@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"fmt"
+	"github.com/valVK/tuiagger/internal/request"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -434,5 +437,118 @@ func TestDeleteEnvironmentAsks(t *testing.T) {
 	m = step(m, "x", "y")
 	if envs := m.Store.LoadEnvironments().Environments; len(envs) != 1 || envs[0].Name != "dev" {
 		t.Errorf("%+v", envs)
+	}
+}
+
+func TestEditedRowsHaveOneArrow(t *testing.T) {
+	m := endpointWithParamsModel(t)
+	m.Store = modelWithStore(t).Store
+	m.Store.AddEnvironment("dev")
+	env := step(m, "i")
+	for env.Info.Section != infoEnvironments {
+		env = step(env, "tab")
+	}
+	for name, m := range map[string]Model{
+		"new environment":    step(env, "n"),
+		"new variable":       step(env, "e", "i"),
+		"parameter":          step(m, "t", "i"),
+		"manual parameter":   step(m, "m", "i"),
+		"header":             step(m, "m", "k", "i"),
+		"header of endpoint": step(m, "t", "k", "i"),
+	} {
+		if out := screen(m); !m.isEditingText() || strings.Contains(out, "> >") {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
+}
+
+func TestTypingQInHeader(t *testing.T) {
+	for _, mode := range []string{"m", "t"} {
+		m := step(endpointWithParamsModel(t), mode, "k", "i", "X", "q")
+		if m.Quitting || !strings.Contains(screen(m), "Xq") {
+			t.Errorf("%s: q quits while a header is typed", mode)
+		}
+		if m = step(m, "esc", "q"); !m.Quitting {
+			t.Errorf("%s: q does not quit afterwards", mode)
+		}
+	}
+}
+
+// After a request, the panel shows the response; keys lead back to the form.
+func TestReturnFromResponseToForm(t *testing.T) {
+	for _, mode := range []string{"t", "m"} {
+		for _, body := range []bool{false, true} {
+			for _, height := range []int{24, 50} {
+				name := fmt.Sprintf("%s, body %v, height %d", mode, body, height)
+				m := step(firstEndpointModel(t), mode)
+				m.Width, m.Height = 120, height
+				if mode == "m" {
+					m = step(m, "m") // POST
+				}
+				for i := 0; body && !m.TryIt.BodyFocused && !m.Manual.BodyFocused; i++ {
+					if m = step(m, "j"); i > 30 {
+						t.Fatalf("%s: no body", name)
+					}
+				}
+				atTop := func(m Model) bool { return strings.Contains(screen(m), "(p)") }
+				response := &request.Response{Status: 200, Body: strings.Repeat("line\n", 60)}
+				m, _ = m.applyResponse(responseMsg{response: response, owner: m.viewerOwner()})
+				if out := screen(m); !strings.Contains(out, "RESPONSE 200") {
+					t.Errorf("%s: no response:\n%s", name, out)
+				}
+				if !atTop(step(m, "g")) {
+					t.Errorf("%s: g does not lead to the top:\n%s", name, screen(step(m, "g")))
+				}
+				back := m
+				for range 120 {
+					back = step(back, "k")
+				}
+				if back = step(back, "g"); !atTop(back) {
+					t.Errorf("%s: no way up with k", name)
+				}
+				if !body {
+					if m = step(m, "k"); strings.Contains(strings.Split(screen(m), "\n")[4], "RESPONSE") {
+						t.Errorf("%s: k stays at the response", name)
+					}
+					if m = step(m, "J"); !strings.Contains(screen(m), "RESPONSE 200") {
+						t.Errorf("%s: J does not lead to the response", name)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Moving through a form stops at both ends instead of going round.
+func TestFormNavigationStopsAtTheEnds(t *testing.T) {
+	for _, mode := range []string{"t", "m"} {
+		for _, keys := range [][2]string{{"k", "j"}, {"up", "down"}} {
+			m := step(endpointWithParamsModel(t), mode)
+			// Two headers and the row to add one.
+			for _, name := range []string{"A", "B"} {
+				m = step(m, "k", "i", name, "enter", "tab")
+			}
+			position := func(m Model) string {
+				if mode == "m" {
+					return fmt.Sprint(m.Manual.HeaderTable.Focused, m.Manual.HeaderTable.Cursor, m.Manual.ParamCursor)
+				}
+				return fmt.Sprint(m.TryIt.HeaderTable.Focused, m.TryIt.HeaderTable.Cursor, m.TryIt.ParamCursor)
+			}
+			var up []string
+			for range 5 {
+				m = step(m, keys[0])
+				up = append(up, position(m))
+			}
+			if want := []string{"true 2 0", "true 1 0", "true 0 0", "true 0 0", "true 0 0"}; !slices.Equal(up, want) {
+				t.Errorf("%s %s: %q", mode, keys[0], up)
+			}
+			for range 10 {
+				m = step(m, keys[1])
+			}
+			end := position(m)
+			if m = step(m, keys[1]); position(m) != end || strings.HasPrefix(end, "true") {
+				t.Errorf("%s %s: from %s to %s", mode, keys[1], end, position(m))
+			}
+		}
 	}
 }

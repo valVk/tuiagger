@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/google/uuid"
 	"github.com/valVK/tuiagger/internal/storage"
@@ -81,4 +82,12 @@ func (h headerTableState) handleParamRowEditKey(msg tea.KeyMsg, isAddNew bool, i
 		h.ValueInput, cmd = h.ValueInput.Update(msg)
 	}
 	return h, nil, false, cmd
+}
+
+// newCellInput is a text input inside a row. The row marks itself as
+// selected, so the input's default "> " would be a second arrow.
+func newCellInput() textinput.Model {
+	input := textinput.New()
+	input.Prompt = ""
+	return input
 }

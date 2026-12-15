@@ -23,16 +23,19 @@ func (m Model) start(owner string, req runner.Request, before func() error) (Mod
 	m.cancelRequest = cancel
 	m.requestSeq++
 	seq, client, store := m.requestSeq, m.HTTPClient, m.Store
-	global := runner.GlobalOf(m.Spec.Spec, m.SelectedServer)
+	global := runner.GlobalOf(m.Spec.Spec, m.SelectedServer, nil)
 	return m, func() tea.Msg {
 		defer cancel()
 		var saveErr error
 		if before != nil {
 			saveErr = before()
 		}
-		req.Credentials = runner.Credentials(store)
 		req.Collection = store.Collection(req.CollectionID)
-		req.Global = global
+		global.Credentials = runner.Credentials(store, "")
+		req.Credentials, req.Global = global.Credentials, global
+		if req.Collection != nil {
+			req.Credentials = runner.Credentials(store, req.CollectionID)
+		}
 		result := runner.Run(ctx, client, runner.ActiveEnvironment(store), req)
 		return responseMsg{response: result.Response, curl: result.Curl, owner: owner, seq: seq, result: &result, saveErr: saveErr}
 	}
@@ -68,7 +71,11 @@ func (m Model) applyResponse(msg responseMsg) (Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.Viewer, cmd = m.Viewer.Update(msg)
+	if m.Mode != ModeBrowse && m.isEditingText() {
+		return m, cmd // don't take away what is being typed into
+	}
 	m.RightScroll = m.scrollToResponse()
+	m.FreeScroll = (m.Mode == ModeTryIt && !m.TryIt.BodyFocused) || (m.Mode == ModeManual && !m.Manual.BodyFocused)
 	return m, cmd
 }
 

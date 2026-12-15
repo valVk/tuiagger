@@ -44,6 +44,15 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case key == "a" && item.Type == ItemCollection:
 			return m.enterCollectionAuth(item.Collection), nil
+		case key == "a" && item.Type == ItemMain:
+			return m.enterMainAuth(), nil
+		case key == "s" && item.Type == ItemMain:
+			if n := len(m.Spec.Spec.Servers); n > 1 {
+				m.SelectedServer = (m.SelectedServer + 1) % n
+			} else {
+				m.Notice = m.mainTitle() + " has no other servers"
+			}
+			return m, nil
 		case key == "s" && item.Type == ItemCollection:
 			return m.cycleCollectionServer(item.Collection), nil
 		case key == "V" && item.Type == ItemCollection:
@@ -325,7 +334,6 @@ func (m Model) describeSecurity(ep *openapi.ParsedEndpoint) string {
 		spec, _ := m.specOf(ep.CollectionID)
 		requirements = spec.Spec.Security
 	}
-	credentials := runner.Credentials(m.Store)
 	var alternatives []string
 	for _, r := range requirements {
 		if len(r) == 0 {
@@ -334,11 +342,7 @@ func (m Model) describeSecurity(ep *openapi.ParsedEndpoint) string {
 		}
 		var schemes []string
 		for _, name := range slices.Sorted(maps.Keys(r)) {
-			state := " (not set)"
-			if credentials[name] != "" {
-				state = " (set)"
-			}
-			schemes = append(schemes, name+state)
+			schemes = append(schemes, name+" ("+m.credentialNote(ep.CollectionID, name)+")")
 		}
 		alternatives = append(alternatives, strings.Join(schemes, " + "))
 	}

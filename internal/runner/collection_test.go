@@ -39,9 +39,8 @@ func TestAuthOrder(t *testing.T) {
 			req.Security = []openapi.SecurityRequirement{}
 		}
 		req.Schemes = map[string]openapi.SecurityScheme{"global": {Type: "http", Scheme: "bearer"}}
-		req.Credentials = map[string]string{"global": "g"}
 		req.Collection = &storage.Collection{ID: "1", Auth: test.collection, Variables: map[string]string{"v": "from-collection"}}
-		req.Global = Global{Schemes: req.Schemes, Servers: req.Servers}
+		req.Global = Global{Schemes: req.Schemes, Servers: req.Servers, Credentials: map[string]string{"global": "g"}}
 		target := srv
 		if test.otherHost { // the collection's spec has a server of its own
 			target, req.Servers = other, []openapi.Server{{URL: other.URL}}
@@ -91,5 +90,54 @@ func TestCollectionVariables(t *testing.T) {
 	_, inCollection := store.Collection(c.ID).Variables["token"]
 	if srv.last.URL.Path != "/env/collection" || inCollection || ActiveEnvironment(store).Vars["token"] != "new" {
 		t.Errorf("%s, environment %v", srv.last.URL.Path, ActiveEnvironment(store).Vars)
+	}
+}
+
+// A collection's spec has credentials of its own; the main spec's stand in
+// for missing ones of the same scheme, but only on the main spec's server.
+func TestCredentialsOfSpecs(t *testing.T) {
+	srv, other := newEcho(t, 200, `{}`), newEcho(t, 200, `{}`)
+	bearer := openapi.SecurityScheme{Type: "http", Scheme: "bearer"}
+	key := openapi.SecurityScheme{Type: "apiKey", In: "header", Name: "Authorization"}
+	byName := &storage.RequestAuth{Type: storage.AuthSchemes, Schemes: []string{"token"}}
+	for _, test := range []struct {
+		name      string
+		own       string
+		scheme    openapi.SecurityScheme
+		auth      *storage.RequestAuth
+		otherHost bool
+		path      string
+		want      string
+	}{
+		{name: "own", own: "own", scheme: bearer, want: "Bearer own"},
+		{name: "own on its server", own: "own", scheme: bearer, otherHost: true, want: "Bearer own"},
+		{name: "own stays there", own: "own", scheme: bearer, path: other.URL + "/x"},
+		{name: "main", scheme: bearer, want: "Bearer main"},
+		{name: "main stays there", scheme: bearer, otherHost: true},
+		{name: "main stays there if its name is chosen", scheme: bearer, auth: byName, otherHost: true},
+		{name: "another kind of scheme", scheme: key},
+	} {
+		req := srv.request(Request{Auth: test.auth, CollectionID: "1", Collection: &storage.Collection{ID: "1", Spec: "specs/1.spec"}})
+		req.Global = Global{Schemes: map[string]openapi.SecurityScheme{"token": bearer}, Servers: req.Servers, Credentials: map[string]string{"token": "main"}}
+		req.Schemes = map[string]openapi.SecurityScheme{"token": test.scheme}
+		req.Security = []openapi.SecurityRequirement{{"token": nil}}
+		req.Credentials = map[string]string{"token": test.own}
+		target := srv
+		if test.path != "" {
+			target, req.Path = other, test.path
+		}
+		if test.otherHost {
+			target, req.Servers = other, []openapi.Server{{URL: other.URL}}
+		}
+		got := Run(context.Background(), srv.Client(), Environment{}, req)
+		if got.Failed() {
+			t.Fatalf("%s: %s", test.name, got.Response.Error)
+		}
+		if sent := target.last.Header.Get("Authorization"); sent != test.want {
+			t.Errorf("%s: sent %q, want %q", test.name, sent, test.want)
+		}
+		if withheld := test.want == "" && test.scheme.Type == "http"; withheld != strings.Contains(strings.Join(got.Console, ""), "is not sent to") {
+			t.Errorf("%s: console %q", test.name, got.Console)
+		}
 	}
 }

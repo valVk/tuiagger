@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -279,11 +280,108 @@ func TestCollectionServerSchemasAndUpdate(t *testing.T) {
 	}
 }
 
-func TestGlobalAuthWarningForOtherServers(t *testing.T) {
-	m, _ := collectionModel(t)
-	m = press(step(m, "I"), key("esc"))
-	m = press(typeText(step(m, "I"), "'"+writeSpec(t, "Far", "https://far.example.com")+"'"), key("enter"))
-	if out := screen(m); !strings.Contains(out, "not to far.example.com") {
-		t.Errorf("no warning:\n%s", out)
+// The info popup covers every spec of the project.
+func TestInfoPopupListsAllSpecs(t *testing.T) {
+	sent := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = strings.TrimSpace(r.URL.Path + " " + r.Header.Get("X-Key"))
+	}))
+	defer srv.Close()
+	load := func(path string) *openapi.ParsedSpec {
+		data, _ := os.ReadFile(path)
+		spec, err := openapi.Parse(data, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec
+	}
+	dir := t.TempDir()
+	store, _ := storage.NewStore(dir, dir)
+	m := New(load(writeSpec(t, "Hub", srv.URL+"/Hub")), "IO").WithServices(srv.Client(), store)
+	m.Width, m.Height = 120, 60
+	for name, url := range map[string]string{"Deals": srv.URL + "/Deals", "Far": "https://far.example.com"} {
+		m = press(typeText(press(m, runeKey('I')), "'"+writeSpec(t, name, url)+"'"), key("enter"))
+	}
+
+	// The main spec's credential stands in on its own server only.
+	m = step(m, "g", "a")
+	m = step(typeText(step(m, "enter"), "hub-key"), "enter")
+	out := screen(m)
+	for _, want := range []string{"[IO]  Hub, ", "same as Hub", "not set; the one of Hub is not sent to far.example.com", srv.URL + "/Deals/second"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q missing in\n%s", want, out)
+		}
+	}
+	m = step(m, "esc")
+	if m = press(selectRow(t, m, "Deals /list"), runeKey('e')); sent != "/Deals/list hub-key" {
+		t.Errorf("sent %q", sent)
+	}
+
+	// The popup opens at the selected spec.
+	m = step(m, "i", "tab", "enter")
+	m = step(typeText(m, "deals-key"), "enter", "esc")
+	if m = press(selectRow(t, m, "Deals /list"), runeKey('e')); sent != "/Deals/list deals-key" {
+		t.Errorf("sent %q", sent)
+	}
+	m = step(m, "i", "j", "enter")
+	if m = press(selectRow(t, m, "Deals /list"), runeKey('e')); sent != "/Deals/second/list deals-key" || m.SelectedServer != 0 {
+		t.Errorf("sent %q", sent)
+	}
+
+	m.LeftIndex = 0
+	m.Info.Auth.Form = oauthFormState{}
+	deals := selectRow(t, m, "Deals").selectedItem().CollectionID
+	m = m.applyOAuthToken(oauthTokenMsg{scheme: storage.CollectionPath(deals, "key"), token: "t"})
+	if m.Notice != "Token stored for key of Deals" || store.LoadAuth().Credentials["key"] != "hub-key" {
+		t.Errorf("%q %+v", m.Notice, store.LoadAuth())
+	}
+	m = step(selectRow(t, m, "Deals"), "D", "y")
+	if credentials := store.LoadAuth().Credentials; len(credentials) != 1 {
+		t.Errorf("credentials of a deleted collection: %v", credentials)
+	}
+	if m = m.applyOAuthToken(oauthTokenMsg{scheme: storage.CollectionPath(deals, "key"), token: "t"}); len(store.LoadAuth().Credentials) != 1 {
+		t.Error("stored a token for a deleted collection")
+	}
+}
+
+// Next to collections, the main spec is a group like them.
+func TestMainSpecIsCollapsible(t *testing.T) {
+	m := specModel(t, nil, twoEndpoints)
+	if m.FlatList[0].Type != ItemTag {
+		t.Fatal("a single spec should not be nested")
+	}
+	// Selected while the first collection arrives.
+	m = step(m, "enter", "j")
+	path := m.selectedItem().Endpoint.Path
+	m.Store.AddCollection(storage.Collection{Name: "Other"})
+	if m = m.refreshSavedRequests(); m.selectedItem().Endpoint == nil || m.selectedItem().Endpoint.Path != path {
+		t.Errorf("selection lost: %+v", m.selectedItem())
+	}
+
+	m = New(m.Spec, "Proj").WithServices(nil, m.Store)
+	m.Width, m.Height = 120, 40
+	if len(m.FlatList) != 2 || m.FlatList[0].Type != ItemMain || m.FlatList[1].Type != ItemCollection {
+		t.Fatalf("%+v", m.FlatList)
+	}
+	if out := screen(m); !strings.Contains(out, "▶ ◆ T (2)") || !strings.Contains(out, "MAIN SPEC T") {
+		t.Errorf("\n%s", out)
+	}
+	if m = step(m, "enter"); m.FlatList[1].Type != ItemTag || len(m.FlatList) != 3 {
+		t.Errorf("not expanded: %+v", m.FlatList)
+	}
+	if m = step(m, "enter"); len(m.FlatList) != 2 {
+		t.Error("not collapsed")
+	}
+
+	m = step(typeText(step(m, "f"), "login"), "enter")
+	if m.selectedItem().Endpoint == nil || len(m.FlatList) != 3 {
+		t.Errorf("search: %+v", m.FlatList)
+	}
+	if m = step(m, "esc"); m.selectedItem().Endpoint == nil || m.selectedItem().Endpoint.Path != "/login" {
+		t.Errorf("search hit not revealed: %+v", m.selectedItem())
+	}
+	m.LeftIndex = 0
+	for _, keys := range [][]string{{"R"}, {"D"}, {"V"}, {"E"}, {"t"}, {"e"}, {"s"}, {"a"}, {"m"}} {
+		_ = screen(step(m, keys...))
 	}
 }

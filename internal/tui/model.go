@@ -7,6 +7,7 @@ package tui
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -37,6 +38,9 @@ type Model struct {
 	Spec           *openapi.ParsedSpec
 	CollectionName string
 	SelectedServer int
+	// FreeScroll shows a form at RightScroll rather than at its selected row;
+	// see formScrollKey.
+	FreeScroll bool
 
 	AllTags            []string
 	EndpointsByTag     map[string][]openapi.ParsedEndpoint
@@ -158,6 +162,7 @@ func (m Model) refreshSavedRequests() Model {
 	if m.Store == nil {
 		return m
 	}
+	wasGrouped := m.grouped()
 	store := m.Store.LoadSavedRequests()
 	m.SavedRequests = store.Requests
 	m.CustomTags = store.CustomTags
@@ -167,6 +172,11 @@ func (m Model) refreshSavedRequests() Model {
 	m = m.loadSpecs()
 	m.Folders = computeFolders(m.Specs, store.CustomTags, store.Requests)
 	selected := m.selectedItem()
+	if m.grouped() && !wasGrouped && selected != nil && (selected.Type == ItemEndpoint || selected.Type == ItemSavedRequest) {
+		// The main spec just got a row of its own; don't hide the selection.
+		m.ExpandedTags = maps.Clone(m.ExpandedTags)
+		m.ExpandedTags[listGroup{}] = true
+	}
 	m = m.rebuildFlatList()
 	m.LeftIndex = m.safeLeftIndex()
 	// Another tuiagger may have added or removed rows above.
@@ -241,7 +251,8 @@ func computeAllTags(specTags []string, customTags []storage.CustomTag, reqs []st
 // in the app — used to keep single-character bindings like 'q' from being
 // swallowed as a global shortcut while the user is typing.
 func (m Model) isEditingText() bool {
-	return m.TryIt.EditingPath || m.TryIt.ParamEditing || m.TryIt.EditingBody ||
+	return m.TryIt.HeaderTable.Editing || m.Manual.HeaderTable.Editing ||
+		m.TryIt.EditingPath || m.TryIt.ParamEditing || m.TryIt.EditingBody ||
 		m.Manual.EditingPath || m.Manual.ParamEditing || m.Manual.EditingBody ||
 		m.Manual.ShowSaveDialog || m.Mode == ModeRenameTag || m.Mode == ModeCollectionPrompt || m.CollectionAuth.Form.Active ||
 		m.Search.Typing || (m.ShowSchemas && m.Schemas.Filtering) ||
@@ -522,6 +533,8 @@ func (m Model) rightPanelLineCount(rightWidth, inner int) int {
 		return len(m.renderSavedRequestLines(item.SavedRequest, inner))
 	case ItemCollection:
 		return len(m.renderCollectionLines(item.Collection, inner))
+	case ItemMain:
+		return len(m.renderMainLines(inner))
 	}
 	return 0
 }

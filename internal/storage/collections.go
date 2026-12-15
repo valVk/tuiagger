@@ -106,7 +106,15 @@ func (s *Store) DeleteCollection(id string) error {
 	if err != nil || spec == "" {
 		return err
 	}
-	if err := os.Remove(spec); err != nil && !os.IsNotExist(err) {
+	if err = os.Remove(spec); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	err = s.updateAuth(func(store *AuthStore) {
+		own := func(key string) bool { return strings.HasPrefix(key, CollectionPath(id, "")) }
+		maps.DeleteFunc(store.Credentials, func(key, _ string) bool { return own(key) })
+		maps.DeleteFunc(store.OAuth, func(key string, _ OAuthClient) bool { return own(key) })
+	})
+	if err != nil {
 		return err
 	}
 	return update(s.overridesPath(), s.LoadOverrides, func(store *OverridesStore) bool {
@@ -118,8 +126,9 @@ func (s *Store) DeleteCollection(id string) error {
 	})
 }
 
-// CollectionPath is the path an endpoint's override is stored under: the
-// collections of a project may have the same endpoints.
+// CollectionPath is the path an endpoint's override is stored under, and
+// the name a security scheme's credential is: the specs of a project may
+// have the same endpoints and schemes.
 func CollectionPath(collectionID, path string) string {
 	if collectionID == "" {
 		return path

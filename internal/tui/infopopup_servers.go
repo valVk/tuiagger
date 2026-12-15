@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/valVK/tuiagger/internal/openapi"
 )
 
 // serversPanelState backs the info popup's SERVERS section — matches
@@ -18,11 +17,11 @@ type serversPanelState struct {
 
 // Update moves the cursor, or on Enter reports which server index the
 // caller should make the active one (selected >= 0) and that the popup
-// should close. SelectedServer is root-owned (also read by the header bar
+// should close. The selection is root-owned (also read by the header bar
 // and every execute path), so this panel can't just set it itself — same
 // "report the change, let the parent apply it" shape as
 // headerTableState.handleFocusedKey reporting a merged CustomParams slice.
-func (s serversPanelState) Update(key string, servers []openapi.Server) (next serversPanelState, selected int, closePopup bool) {
+func (s serversPanelState) Update(key string, servers []serverRow) (next serversPanelState, selected int, closePopup bool) {
 	next = s
 	selected = -1
 	switch key {
@@ -37,7 +36,7 @@ func (s serversPanelState) Update(key string, servers []openapi.Server) (next se
 	return next, selected, closePopup
 }
 
-func (s serversPanelState) View(servers []openapi.Server, selectedServer int, active bool, width int) []string {
+func (s serversPanelState) View(servers []serverRow, active bool, width int) []string {
 	title := boldStyle.Render("SERVERS")
 	if active {
 		title = boldStyle.Foreground(activeBorderColor).Render("SERVERS") + "  " +
@@ -45,13 +44,16 @@ func (s serversPanelState) View(servers []openapi.Server, selectedServer int, ac
 	}
 	lines := []string{title, dimStyle.Render(strings.Repeat("─", width))}
 	for i, srv := range servers {
+		if srv.Heading != "" {
+			lines = append(lines, yellowStyle.Render(srv.Heading))
+		}
 		cursor := "  "
 		lineStyle := lipgloss.NewStyle()
 		if active && i == s.Cursor {
 			cursor = cyanStyle.Render("> ")
 			lineStyle = cyanStyle
 		}
-		selected := i == selectedServer
+		selected := srv.Active
 		urlStyle := lineStyle
 		if selected {
 			urlStyle = urlStyle.Bold(true)

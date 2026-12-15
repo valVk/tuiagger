@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"strings"
+
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
@@ -30,6 +32,12 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.Manual.EditingBody {
 		return m.handleManualBodyKey(msg)
 	}
+	if !m.isEditingText() {
+		var done bool
+		if m, done = m.formScrollKey(key); done {
+			return m, nil
+		}
+	}
 	if m.Manual.HeaderTable.Editing {
 		var merged []storage.CustomParameter
 		var cmd tea.Cmd
@@ -40,6 +48,11 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	if m.Manual.HeaderTable.Focused {
+		if m.Manual.HeaderTable.Cursor == 0 && (key == "k" || key == "up") {
+			// Nothing further up to select; show what is above.
+			m.FreeScroll, m.RightScroll = true, 0
+			return m, nil
+		}
 		var merged []storage.CustomParameter
 		var cmd tea.Cmd
 		m.Manual.HeaderTable, merged, cmd = m.Manual.HeaderTable.handleFocusedKey(msg, headerParams, params)
@@ -88,6 +101,9 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	next, cmd, handled := m.handleViewerKey(key)
 	if handled {
+		if strings.Contains("JKGv", key) {
+			next = next.showResponse()
+		}
 		return next, cmd
 	}
 	m = next
@@ -113,7 +129,7 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.manualExecute()
 	case "a":
-		m.Manual.AuthForm = newAuthForm(m.Manual.Auth, authSchemeNames(m.Spec))
+		m.Manual.AuthForm = newAuthForm(m.Manual.Auth, m.schemesFor(m.Manual.CollectionID))
 		return m, nil
 	case "P":
 		return m, pasteCurlCmd
@@ -148,6 +164,7 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.Manual.ParamCursor--
 		} else {
 			m.Manual.HeaderTable.Focused = true
+			m.Manual.HeaderTable.Cursor = len(headerParams)
 		}
 		return m, nil
 	case "i":

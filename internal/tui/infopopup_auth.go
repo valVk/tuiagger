@@ -7,7 +7,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/valVK/tuiagger/internal/openapi"
-	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -19,7 +18,7 @@ import (
 type authPanelState struct {
 	Cursor  int
 	Editing bool
-	Scheme  string
+	Scheme  string // authRow.key
 	Input   textinput.Model
 
 	// Form requests an OAuth token for the selected scheme; Status reports
@@ -29,7 +28,7 @@ type authPanelState struct {
 }
 
 func newAuthPanelState() authPanelState {
-	return authPanelState{Input: textinput.New()}
+	return authPanelState{Input: newCellInput()}
 }
 
 // UpdateNav handles row navigation and entering edit mode; UpdateEdit
@@ -88,7 +87,7 @@ func authSchemeNames(spec *openapi.ParsedSpec) []string {
 	return spec.Spec.Components.SecuritySchemeOrder
 }
 
-func (a authPanelState) View(spec *openapi.ParsedSpec, store *storage.Store, active bool, width int) []string {
+func (a authPanelState) View(rows []authRow, store *storage.Store, active bool, width int) []string {
 	title := boldStyle.Render("AUTH")
 	if active {
 		title = boldStyle.Foreground(activeBorderColor).Render("AUTH") + "  " +
@@ -100,8 +99,11 @@ func (a authPanelState) View(spec *openapi.ParsedSpec, store *storage.Store, act
 	if store != nil {
 		creds = store.LoadAuth().Credentials
 	}
-	for i, name := range authSchemeNames(spec) {
-		scheme := spec.Spec.Components.SecuritySchemes[name]
+	for i, row := range rows {
+		key, scheme := row.key(), row.Scheme
+		if row.Heading != "" {
+			lines = append(lines, yellowStyle.Render(row.Heading))
+		}
 		cursor := "  "
 		style := lipgloss.NewStyle()
 		if active && i == a.Cursor {
@@ -110,26 +112,26 @@ func (a authPanelState) View(spec *openapi.ParsedSpec, store *storage.Store, act
 		}
 		label := authSchemeLabel(scheme)
 
-		isEditing := active && a.Editing && a.Scheme == name
+		isEditing := active && a.Editing && a.Scheme == key
 		var valueText string
 		switch {
 		case isEditing:
 			valueText = a.Input.View()
-		case creds[name] != "":
-			display := creds[name]
+		case creds[key] != "":
+			display := creds[key]
 			if len(display) > 20 {
 				display = display[:20] + "…"
 			}
 			valueText = lipgloss.NewStyle().Foreground(color2xx).Render(display)
 		default:
-			valueText = dimStyle.Render("not set")
+			valueText = dimStyle.Render(row.Note)
 		}
-		line := cursor + style.Bold(true).Render(name) + dimStyle.Render("  "+label+"  ") + valueText
+		line := cursor + style.Bold(true).Render(row.Name) + dimStyle.Render("  "+label+"  ") + valueText
 		if active && i == a.Cursor && !isEditing && !a.Form.Active && supportsTokenForm(scheme) {
 			line += dimStyle.Render("  o: get token")
 		}
 		lines = append(lines, line)
-		if active && a.Form.Active && a.Form.Scheme == name {
+		if active && a.Form.Active && a.Form.Scheme == key {
 			lines = append(lines, a.Form.View()...)
 		}
 	}
@@ -163,20 +165,19 @@ func authSchemeLabel(scheme openapi.SecurityScheme) string {
 // enterOAuthForm opens the token form for the scheme under the cursor, if it
 // has a flow that works from a terminal.
 func (m Model) enterOAuthForm() Model {
-	names := authSchemeNames(m.Spec)
-	if len(names) == 0 {
+	rows := m.authRows()
+	if len(rows) == 0 {
 		return m
 	}
-	name := names[min(m.Info.Auth.Cursor, len(names)-1)]
-	scheme := m.Spec.Spec.Components.SecuritySchemes[name]
-	if !supportsTokenForm(scheme) {
+	row := rows[min(m.Info.Auth.Cursor, len(rows)-1)]
+	if !supportsTokenForm(row.Scheme) {
 		return m
 	}
 	var saved storage.OAuthClient
 	if m.Store != nil {
-		saved = m.Store.LoadAuth().OAuth[name]
+		saved = m.Store.LoadAuth().OAuth[row.key()]
 	}
-	m.Info.Auth.Form = newOAuthForm(name, scheme, saved)
+	m.Info.Auth.Form = newOAuthForm(row.key(), row.Scheme, saved)
 	m.Info.Auth.Status = ""
 	return m
 }
@@ -194,7 +195,8 @@ func (m Model) handleOAuthFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.Info.Auth.Status = err.Error()
 				return m, nil
 			}
-			envVars = runner.ActiveEnvironment(m.Store).Vars
+			row, _ := m.authRow(form.Scheme)
+			envVars = m.variables(row.ID)
 		}
 		m.Info.Auth.Form = oauthFormState{}
 		if m.HTTPClient == nil {
@@ -212,9 +214,12 @@ func (m Model) handleOAuthFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // applyOAuthToken stores a received token. The popup may have been closed in
 // the meantime, so the outcome goes to the status bar as well.
 func (m Model) applyOAuthToken(msg oauthTokenMsg) Model {
-	status := "Token stored for " + msg.scheme
-	if msg.err != nil {
-		status = "No token for " + msg.scheme + ": " + msg.err.Error()
+	row, ok := m.authRow(msg.scheme)
+	status := "Token stored for " + row.Label
+	if !ok {
+		status = "The token was dropped, its spec is gone"
+	} else if msg.err != nil {
+		status = "No token for " + row.Label + ": " + msg.err.Error()
 	} else if m.Store != nil {
 		if err := m.Store.SetCredential(msg.scheme, msg.token); err != nil {
 			status = err.Error()
