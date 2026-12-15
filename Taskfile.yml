@@ -77,6 +77,27 @@ tasks:
       - task: vet
       - task: test
 
+  bump:major:
+    desc: "Release the next major version from master, e.g. v2.4.1 -> v3.0.0 (asks first)"
+    interactive: true
+    silent: true
+    cmds:
+      - scripts/bump.sh major
+
+  bump:minor:
+    desc: "Release the next minor version from master, e.g. v2.4.1 -> v2.5.0 (asks first)"
+    interactive: true
+    silent: true
+    cmds:
+      - scripts/bump.sh minor
+
+  bump:patch:
+    desc: "Release the next patch version from master, e.g. v2.4.1 -> v2.4.2 (asks first)"
+    interactive: true
+    silent: true
+    cmds:
+      - scripts/bump.sh patch
+
   clean:
     desc: Remove build output
     cmds:

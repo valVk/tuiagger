@@ -434,7 +434,17 @@ Test with the Petstore API:
 https://petstore3.swagger.io/api/v3/openapi.json
 ```
 
-Run `task` with no arguments to list every available task (build, run, test, vet, fmt, vendor, clean).
+Tests run on GitHub for every pull request and every push to it. To release, on an up-to-date `master`:
+
+```bash
+task bump:patch   # v2.4.1 -> v2.4.2
+task bump:minor   # v2.4.1 -> v2.5.0
+task bump:major   # v2.4.1 -> v3.0.0
+```
+
+Each takes the latest tag, shows what changed since, and asks before it pushes the next one. The pushed tag starts the release: tests, binaries, GitHub release and Homebrew formula.
+
+Run `task` with no arguments to list every available task (build, run, test, vet, fmt, vendor, bump, clean).
 
 ## Tech Stack
 
