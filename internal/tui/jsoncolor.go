@@ -77,6 +77,9 @@ var jsonTypeWordRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9]*`)
 // bare type expression instead of a real value — "integer(int64)",
 // "string enum: [available, pending, sold]").
 func colorizeSchemaLine(line string) string {
+	if code, note, ok := strings.Cut(line, "  // "); ok {
+		return colorizeSchemaLine(code) + dimStyle.Render("  // "+note)
+	}
 	if m := jsonKeyLineRe.FindStringSubmatch(line); m != nil {
 		indent, key, marker, rest := m[1], m[2], m[3], m[4]
 		out := indent + jsonPunctStyle.Render(`"`) + jsonKeyStyle.Render(key) + jsonPunctStyle.Render(`"`)

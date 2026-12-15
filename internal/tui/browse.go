@@ -1,12 +1,16 @@
 package tui
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/valVK/tuiagger/internal/openapi"
+	"github.com/valVK/tuiagger/internal/request"
+	"github.com/valVK/tuiagger/internal/storage"
 )
 
 // handleBrowseKey is browse mode's Update — kept as a Model method rather
@@ -57,6 +61,9 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.Store.DeleteSavedRequest(item.SavedRequest.ID)
 			}
 			return m.refreshSavedRequests(), nil
+		case item.Type == ItemEndpoint && item.Endpoint.Webhook && (key == "e" || key == "t"):
+			m.Notice = "Webhooks are sent by the API, there is nothing to call"
+			return m, nil
 		case key == "e" && item.Type == ItemEndpoint:
 			cmd := m.quickExecuteCmd(item.Endpoint)
 			m.Loading = true
@@ -94,6 +101,20 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "m":
 		return m.enterManualNew(), nil
+	case "f":
+		return m.enterSearch(), nil
+	case "S":
+		if m.Spec.Spec.Components == nil || len(m.Spec.Spec.Components.Schemas) == 0 {
+			m.Notice = "This spec defines no schemas"
+			return m, nil
+		}
+		m.ShowSchemas = true
+		m.Schemas = newSchemaBrowserState(m.Spec.Spec.Components)
+		return m, nil
+	case "esc":
+		if m.ActivePanel == PanelLeft && m.Search.Query != "" {
+			return m.clearSearch(), nil
+		}
 	}
 
 	if m.ActivePanel == PanelLeft {
@@ -114,6 +135,8 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			m.Viewer, cmd = m.Viewer.handleKey(key)
 			return m, cmd
+		case "w":
+			return m, saveResponseCmd(m.Viewer.Response)
 		case "C":
 			// Go-only addition, not a TS port — yanks the generated curl
 			// command to the clipboard, independent of tab/selection state.
@@ -194,6 +217,11 @@ func (m Model) renderTagLines(tagName string, width int) []string {
 		desc += "  R: rename  D: delete"
 	}
 	lines := []string{boldStyle.Render(tagName), dimStyle.Render(desc), ""}
+	for _, t := range m.Spec.Spec.Tags {
+		if t.Name == tagName && t.Description != "" {
+			lines = append(append(lines, wrapLines(openapi.HTMLToPlainText(t.Description), width)...), "")
+		}
+	}
 	for _, ep := range m.EndpointsByTag[tagName] {
 		methodStyle := lipgloss.NewStyle().Foreground(MethodColor(string(ep.Method))).Bold(true)
 		lines = append(lines, methodStyle.Render(padRight(strings.ToUpper(string(ep.Method)), 7))+truncate(ep.Path, max(width-8, 4)))
@@ -226,6 +254,9 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 	// join) and "*saved params" sits inside the second bracket.
 	banner := dimStyle.Render("[ ") + cyanStyle.Render("Try it out (t)") + dimStyle.Render(" ][ ") +
 		greenBoldStyle.Render("Quick execute (e)") + saved + dimStyle.Render(" ]")
+	if ep.Webhook {
+		banner = dimStyle.Render("webhook: sent by the API to you")
+	}
 	lines = append(lines, lipgloss.NewStyle().Width(width).Align(lipgloss.Right).Render(banner))
 
 	if op.Summary != "" {
@@ -237,6 +268,7 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 	if op.Deprecated {
 		lines = append(lines, yellowStyle.Bold(true).Render("DEPRECATED"))
 	}
+	lines = append(lines, m.renderOperationMeta(op)...)
 
 	if len(op.Parameters) > 0 {
 		lines = append(lines, "", boldStyle.Render("PARAMETERS"))
@@ -282,4 +314,89 @@ func (m Model) renderEndpointLines(ep *openapi.ParsedEndpoint, active bool, widt
 	lines = append(lines, m.renderResponseBlock(width)...)
 
 	return lines
+}
+
+// renderOperationMeta lists the operation's secondary facts, one per line.
+func (m Model) renderOperationMeta(op *openapi.Operation) []string {
+	var lines []string
+	add := func(label, value string) {
+		if value != "" {
+			lines = append(lines, dimStyle.Render(label+": ")+value)
+		}
+	}
+	add("operationId", op.OperationID)
+	add("auth", m.describeSecurity(op))
+	if len(op.Servers) > 0 {
+		envVars, _ := loadEnvAndAuth(m.Store)
+		add("server", resolveBaseURL(op.Servers, 0, envVars))
+	}
+	if op.ExternalDocs != nil {
+		add("docs", op.ExternalDocs.URL)
+	}
+	for _, cb := range op.Callbacks {
+		add("callback", cb)
+	}
+	return lines
+}
+
+// describeSecurity names the schemes an operation accepts ("a + b" for both
+// together, "or" between alternatives) and whether a credential is set.
+func (m Model) describeSecurity(op *openapi.Operation) string {
+	requirements := op.Security
+	if requirements == nil {
+		requirements = m.Spec.Spec.Security
+	}
+	_, credentials := loadEnvAndAuth(m.Store)
+	var alternatives []string
+	for _, r := range requirements {
+		if len(r) == 0 {
+			alternatives = append(alternatives, "none")
+			continue
+		}
+		var schemes []string
+		for _, name := range slices.Sorted(maps.Keys(r)) {
+			state := " (not set)"
+			if credentials[name] != "" {
+				state = " (set)"
+			}
+			schemes = append(schemes, name+state)
+		}
+		alternatives = append(alternatives, strings.Join(schemes, " + "))
+	}
+	return strings.Join(alternatives, " or ")
+}
+
+// renderSavedRequestLines is browse mode's View for a saved request: what
+// will be sent, followed by the last response.
+func (m Model) renderSavedRequestLines(sr *storage.SavedRequest, width int) []string {
+	banner := dimStyle.Render("[ ") + greenBoldStyle.Render("Execute (e)") + dimStyle.Render(" ][ ") +
+		cyanStyle.Render("Edit (E)") + dimStyle.Render(" ][ Delete (D) ]")
+	lines := []string{
+		MethodBadge(sr.Method) + " " + boldStyle.Render(sr.Path),
+		dimStyle.Render(strings.Repeat("─", width)),
+		lipgloss.NewStyle().Width(width).Align(lipgloss.Right).Render(banner),
+		boldStyle.Render(sr.Name),
+	}
+	section := func(title string, pairs []storage.KeyValuePair) {
+		if len(pairs) == 0 {
+			return
+		}
+		lines = append(lines, "", boldStyle.Render(title))
+		for _, p := range pairs {
+			line := dimStyle.Render(p.Key+": ") + p.Value
+			if !p.Enabled {
+				line = dimStyle.Strikethrough(true).Render(p.Key + ": " + p.Value)
+			}
+			lines = append(lines, line)
+		}
+	}
+	section("HEADERS", sr.Headers)
+	section("PARAMETERS", sr.QueryParams)
+	if sr.Body != "" && request.AllowsBody(sr.Method) {
+		lines = append(lines, "", boldStyle.Render("BODY")+" "+dimStyle.Render(manualSelectedContentType(indexOfContentType(sr.ContentType))))
+		for l := range strings.SplitSeq(sr.Body, "\n") {
+			lines = append(lines, " "+l)
+		}
+	}
+	return append(lines, m.renderResponseBlock(width)...)
 }

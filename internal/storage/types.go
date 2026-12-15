@@ -11,6 +11,9 @@ type KeyValuePair struct {
 	Key     string `json:"key"`
 	Value   string `json:"value"`
 	Enabled bool   `json:"enabled"`
+	// Encoded marks a query value that is already percent-encoded, for
+	// parameter styles whose delimiters must stay literal. Never persisted.
+	Encoded bool `json:"-"`
 }
 
 type ManualRequestState struct {
@@ -52,7 +55,7 @@ type CustomParameter struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Value   string `json:"value"`
-	In      string `json:"in"` // query | header | path
+	In      string `json:"in"` // query | header | path | cookie
 	Enabled bool   `json:"enabled"`
 }
 
@@ -88,6 +91,17 @@ type OverridesStore struct {
 type AuthStore struct {
 	Version     string            `json:"version"`
 	Credentials map[string]string `json:"credentials"`
+	// OAuth remembers what was entered to obtain each scheme's token.
+	OAuth map[string]OAuthClient `json:"oauth,omitempty"`
+}
+
+// OAuthClient is the client configuration of one oauth2/openIdConnect
+// scheme. The resulting access token is stored in AuthStore.Credentials.
+type OAuthClient struct {
+	ClientID     string `json:"clientId,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
+	Username     string `json:"username,omitempty"`
+	Scopes       string `json:"scopes,omitempty"`
 }
 
 type Environment struct {

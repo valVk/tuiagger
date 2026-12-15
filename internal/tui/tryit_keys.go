@@ -88,6 +88,8 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			m.Viewer, cmd = m.Viewer.handleKey(key)
 			return m, cmd
+		case "w":
+			return m, saveResponseCmd(m.Viewer.Response)
 		case "C":
 			// Go-only addition, not a TS port — yanks the generated curl
 			// command to the clipboard, independent of tab/selection state.
@@ -257,6 +259,8 @@ func (m Model) handleSpecParamEditKey(msg tea.KeyMsg, p openapi.Parameter) (tea.
 				idx = (idx + 1) % len(enum)
 			}
 			m.TryIt.ParamValues[p.Name] = enum[idx]
+			// Esc/Enter commits the input's text, so it has to follow.
+			m.TryIt.HeaderTable.ValueInput.SetValue(enum[idx])
 			return m, nil
 		}
 	}
@@ -339,12 +343,29 @@ func (m Model) handleBodyFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				// there's no schema-agnostic way to reinterpret hand-typed
 				// text from one format as another.
 				contentType := cycle.Selected(m.TryIt.ContentTypeTab)
+				m.TryIt.ExampleTab = 0
 				if body := scaffoldFor(ep.Operation.RequestBody.Content, contentType, true); body != "" {
 					m.TryIt.Body = body
 				}
 			}
 		}
 		return m, nil
+	case "x":
+		// Replaces the body with the next documented example, then with
+		// data generated from the schema.
+		if ep != nil && ep.Operation.RequestBody != nil {
+			contentType := selectedContentType(ep, m.TryIt.ContentTypeTab)
+			mt := ep.Operation.RequestBody.Content[contentType]
+			if n := len(mt.AllExamples()); n > 0 {
+				m.TryIt.ExampleTab = (m.TryIt.ExampleTab + 1) % (n + 1)
+				if body := exampleBody(mt, contentType, m.TryIt.ExampleTab); body != "" {
+					m.TryIt.Body = body
+				}
+			}
+		}
+		return m, nil
+	case "ctrl+e":
+		return m, editBodyCmd(m.TryIt.Body, selectedContentType(ep, m.TryIt.ContentTypeTab))
 	case "k", "up":
 		// Mirrors "j"/"down" below: scroll back up first if the user
 		// scrolled past the box, only unfocusing back to PARAMETERS once

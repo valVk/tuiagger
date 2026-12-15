@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/openapi"
+	"github.com/valVK/tuiagger/internal/request"
 )
 
 var (
@@ -86,12 +88,8 @@ func (m Model) View() string {
 	// border bottom, matching Header.tsx/StatusBar.tsx's default 4-sided
 	// Ink Box), plus the panel row's own top+bottom border — 3+3+2 = 8.
 	contentHeight := max(m.Height-8, 10)
-	leftWidthPct := 30
-	if m.LeftExpanded {
-		leftWidthPct = 50
-	}
-	leftWidth := max(m.Width*leftWidthPct/100, 20)
-	rightWidth := max(m.Width-leftWidth-2, 20)
+	rightWidth, _, _ := m.rightPanelLayout()
+	leftWidth := m.leftPanelWidth()
 
 	var body string
 	switch {
@@ -99,6 +97,8 @@ func (m Model) View() string {
 		body = m.Help.View(contentHeight, m.Width)
 	case m.ShowInfo:
 		body = m.renderInfoPopup(contentHeight, m.Width)
+	case m.ShowSchemas:
+		body = m.Schemas.View(contentHeight, m.Width)
 	case m.Mode == ModeManual && m.Manual.ShowSaveDialog:
 		body = m.Manual.SaveDialog.View(contentHeight, m.Width)
 	case m.Mode == ModeRenameTag:
@@ -137,7 +137,8 @@ func (m Model) renderHeader() string {
 		right += yellowStyle.Render("env: " + name + "  ")
 	}
 	if m.Spec != nil && len(m.Spec.Spec.Servers) > m.SelectedServer && m.SelectedServer >= 0 {
-		right += dimStyle.Render("server: ") + cyanStyle.Render(m.Spec.Spec.Servers[m.SelectedServer].URL)
+		envVars, _ := loadEnvAndAuth(m.Store)
+		right += dimStyle.Render("server: ") + cyanStyle.Render(resolveBaseURL(m.Spec.Spec.Servers, m.SelectedServer, envVars))
 	}
 
 	// Header.tsx's Box has a default (4-sided) border, not just a bottom
@@ -148,8 +149,11 @@ func (m Model) renderHeader() string {
 		BorderStyle(lipgloss.NormalBorder()).
 		BorderForeground(inactiveBorderColor)
 
-	gap := max(m.Width-4-lipgloss.Width(left)-lipgloss.Width(right), 1)
-	return style.Render(left + strings.Repeat(" ", gap) + right)
+	// One row only, like the status bar; the title gives way to the server.
+	avail := max(m.Width-4, 1)
+	left = ansi.Truncate(left, max(avail-lipgloss.Width(right)-1, min(avail, 20)), "..")
+	gap := max(avail-lipgloss.Width(left)-lipgloss.Width(right), 1)
+	return style.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, avail, ".."))
 }
 
 // activeEnvName matches App.tsx's `envs.activeEnv?.name`, shown as a badge
@@ -197,7 +201,7 @@ func (m Model) renderStatusBar() string {
 		}
 	default:
 		dynamicHints = []hint{
-			{"h/l", "panels"}, {"j/k", "navigate"}, {"Enter", "expand tag"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
+			{"h/l", "panels"}, {"j/k", "navigate"}, {"f", "find"}, {"S", "schemas"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
 		}
 	}
 
@@ -211,10 +215,21 @@ func (m Model) renderStatusBar() string {
 		BorderStyle(lipgloss.NormalBorder()).
 		BorderForeground(inactiveBorderColor)
 
+	if m.Notice != "" {
+		return style.Render(yellowStyle.Render(truncate(m.Notice, max(m.Width-4, 4))))
+	}
+
 	left := renderHints(staticHints)
-	right := renderHints(dynamicHints) + dimStyle.Render(fmt.Sprintf("  %s  %dx%d", position, m.Width, m.Height))
-	gap := max(m.Width-4-lipgloss.Width(left)-lipgloss.Width(right), 1)
-	return style.Render(left + strings.Repeat(" ", gap) + right)
+	tail := dimStyle.Render(fmt.Sprintf("  %s  %dx%d", position, m.Width, m.Height))
+	// Drop hints that don't fit: a wrapped status bar makes the whole view
+	// one row too tall. '?' lists every key anyway.
+	avail := m.Width - 4
+	for len(dynamicHints) > 0 && lipgloss.Width(left+renderHints(dynamicHints)+tail) >= avail {
+		dynamicHints = dynamicHints[:len(dynamicHints)-1]
+	}
+	right := renderHints(dynamicHints) + tail
+	gap := max(avail-lipgloss.Width(left)-lipgloss.Width(right), 1)
+	return style.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, max(avail, 1), ""))
 }
 
 func (m Model) renderRightPanel(height, width int) string {
@@ -244,6 +259,8 @@ func (m Model) renderRightPanel(height, width int) string {
 		lines, cursorLine = m.renderTryItLines(item.Endpoint, inner)
 	case item.Type == ItemEndpoint:
 		lines = m.renderEndpointLines(item.Endpoint, active, inner)
+	case item.Type == ItemSavedRequest:
+		lines = m.renderSavedRequestLines(item.SavedRequest, inner)
 	}
 
 	visibleHeight := max(height-2, 1)
@@ -260,7 +277,7 @@ func (m Model) renderRightPanel(height, width int) string {
 		start = scrollToShow(cursorLine, start, visibleHeight, len(lines))
 	}
 	end := min(start+visibleHeight, len(lines))
-	visible := lines[start:end]
+	visible := clipLines(lines[start:end], inner)
 	for len(visible) < visibleHeight {
 		visible = append(visible, "")
 	}
@@ -357,7 +374,7 @@ func renderParamRow(s paramRowState, width int) []string {
 			current = enumOpts[0]
 		}
 		plain := "< " + current + " >"
-		pad := strings.Repeat(" ", max(paramValueWidth-len(plain), 0))
+		pad := strings.Repeat(" ", max(paramValueWidth-ansi.StringWidth(plain), 0))
 		valueCell = dimStyle.Render("< ") + cyanStyle.Render(current) + dimStyle.Render(" >") + pad
 	case s.editing && !s.disabled:
 		valueCell = padRight(truncateTS(s.editingView, paramValueWidth), paramValueWidth)
@@ -389,7 +406,7 @@ func renderParamRow(s paramRowState, width int) []string {
 	}
 	inPrefix := p.In + ":"
 	typePlain := padRight(truncateTS(inPrefix+typeStr, paramTypeWidth), paramTypeWidth)
-	prefixLen := min(len(inPrefix), len(typePlain))
+	prefixLen := min(len(inPrefix), len(typePlain)) // ASCII only
 	typeCell := dimStyle.Render(typePlain[:prefixLen]) + typeStyle.Render(typePlain[prefixLen:])
 
 	descWidth := max(width-paramCursorWidth-paramNameWidth-paramValueWidth-paramTypeWidth, 4)
@@ -411,20 +428,25 @@ func renderParamRow(s paramRowState, width int) []string {
 // plus a 3-dot ellipsis (TS parity — distinct from this file's other
 // truncate, which uses a 2-dot ellipsis and a maxLen-0 threshold).
 func truncateTS(text string, maxLen int) string {
-	if len(text) <= maxLen-1 {
+	if ansi.StringWidth(text) <= maxLen-1 {
 		return text
 	}
 	if maxLen <= 2 {
-		return text[:max(maxLen, 0)]
+		return ansi.Truncate(text, max(maxLen, 0), "")
 	}
-	return text[:maxLen-2] + "..."
+	return ansi.Truncate(text, maxLen-2, "") + "..."
 }
 
+// paramPlaceholder is shown for a parameter without an entered value: the
+// default that will be sent, or else an example marked as such.
 func paramPlaceholder(p openapi.Parameter) string {
-	if p.Schema != nil && p.Schema.Default != nil {
-		return toStr(p.Schema.Default)
+	if v := request.ValueText(p.DefaultValue()); v != "" {
+		return v
 	}
-	return toStr(p.Example)
+	if v := request.ValueText(p.ExampleValue()); v != "" {
+		return "e.g. " + v
+	}
+	return ""
 }
 
 // renderResponseBlock delegates to responseViewer.render, matching
@@ -487,6 +509,16 @@ func renderResponseTabs(op *openapi.Operation, activeTab int, active bool) []str
 		desc += " (" + contentTypesOf(resp.Content) + ")"
 	}
 	lines := []string{"", heading, tabLine.String(), " " + dimStyle.Render(desc)}
+	for _, h := range resp.Headers {
+		line := " " + cyanStyle.Render(h.Name) + dimStyle.Render(" (header)")
+		if h.Schema != nil {
+			line += " " + colorizeSchemaLine(strings.Join(strings.Fields(openapi.FormatSchema(h.Schema, 0)), " "))
+		}
+		lines = append(lines, line+dimStyle.Render("  "+h.Description))
+	}
+	for _, l := range resp.Links {
+		lines = append(lines, " "+dimStyle.Render("link "+l))
+	}
 	schema := firstSchema(resp.Content)
 	if schema != nil {
 		for l := range strings.SplitSeq(openapi.FormatSchema(schema, 0), "\n") {
@@ -511,10 +543,12 @@ func sortedParameters(params []openapi.Parameter) []openapi.Parameter {
 	return out
 }
 
+// firstSchema is the schema of the preferred content type, see
+// sortedContentTypes.
 func firstSchema(content map[string]openapi.MediaType) *openapi.Schema {
-	for _, mt := range content {
-		if mt.Schema != nil {
-			return mt.Schema
+	for _, ct := range sortedContentTypes(content) {
+		if schema := content[ct].Schema; schema != nil {
+			return schema
 		}
 	}
 	return nil
@@ -570,34 +604,40 @@ func scrollToShowBelow(line, start, visibleHeight, total int) int {
 	return min(max(start, 0), max(total-visibleHeight, 0))
 }
 
+// The helpers below measure terminal cells, not bytes: names and
+// descriptions may contain any script, and some callers pass styled text.
+
 func padRight(s string, width int) string {
-	if len(s) >= width {
-		return s
-	}
-	return s + strings.Repeat(" ", width-len(s))
+	return s + strings.Repeat(" ", max(width-ansi.StringWidth(s), 0))
 }
 
 func truncate(s string, width int) string {
-	if width <= 0 || len(s) <= width {
+	if width <= 0 {
 		return s
 	}
 	if width <= 2 {
-		return s[:width]
+		return ansi.Truncate(s, width, "")
 	}
-	return s[:width-2] + ".."
+	return ansi.Truncate(s, width, "..")
 }
 
 func wrapLines(s string, width int) []string {
-	if width <= 0 {
-		return []string{s}
+	if width > 0 {
+		s = ansi.Wrap(s, width, "")
 	}
 	var lines []string
-	for raw := range strings.SplitSeq(s, "\n") {
-		for len(raw) > width {
-			lines = append(lines, dimStyle.Render(raw[:width]))
-			raw = raw[width:]
-		}
-		lines = append(lines, dimStyle.Render(raw))
+	for l := range strings.SplitSeq(s, "\n") {
+		lines = append(lines, dimStyle.Render(l))
 	}
 	return lines
+}
+
+// clipLines cuts every line to the panel's width. A longer one would be
+// wrapped by the terminal box and push the layout off by a row.
+func clipLines(lines []string, width int) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = ansi.Truncate(l, width, "")
+	}
+	return out
 }

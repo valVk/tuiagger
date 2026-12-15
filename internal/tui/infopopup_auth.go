@@ -20,6 +20,11 @@ type authPanelState struct {
 	Editing bool
 	Scheme  string
 	Input   textinput.Model
+
+	// Form requests an OAuth token for the selected scheme; Status reports
+	// how that went.
+	Form   oauthFormState
+	Status string
 }
 
 func newAuthPanelState() authPanelState {
@@ -115,7 +120,17 @@ func (a authPanelState) View(spec *openapi.ParsedSpec, store *storage.Store, act
 		default:
 			valueText = dimStyle.Render("not set")
 		}
-		lines = append(lines, cursor+style.Bold(true).Render(name)+dimStyle.Render("  "+label+"  ")+valueText)
+		line := cursor + style.Bold(true).Render(name) + dimStyle.Render("  "+label+"  ") + valueText
+		if active && i == a.Cursor && !isEditing && !a.Form.Active && supportsTokenForm(scheme) {
+			line += dimStyle.Render("  o: get token")
+		}
+		lines = append(lines, line)
+		if active && a.Form.Active && a.Form.Scheme == name {
+			lines = append(lines, a.Form.View()...)
+		}
+	}
+	if a.Status != "" {
+		lines = append(lines, yellowStyle.Render("  "+a.Status))
 	}
 	return lines
 }
@@ -129,6 +144,9 @@ func authSchemeLabel(scheme openapi.SecurityScheme) string {
 			if scheme.BearerFormat != "" {
 				label += " (" + scheme.BearerFormat + ")"
 			}
+			if strings.EqualFold(scheme.Scheme, "basic") {
+				label += " (user:password)"
+			}
 		}
 		return label
 	case "apiKey":
@@ -136,4 +154,69 @@ func authSchemeLabel(scheme openapi.SecurityScheme) string {
 	default:
 		return scheme.Type
 	}
+}
+
+// enterOAuthForm opens the token form for the scheme under the cursor, if it
+// has a flow that works from a terminal.
+func (m Model) enterOAuthForm() Model {
+	names := authSchemeNames(m.Spec)
+	if len(names) == 0 {
+		return m
+	}
+	name := names[min(m.Info.Auth.Cursor, len(names)-1)]
+	scheme := m.Spec.Spec.Components.SecuritySchemes[name]
+	if !supportsTokenForm(scheme) {
+		return m
+	}
+	var saved storage.OAuthClient
+	if m.Store != nil {
+		saved = m.Store.LoadAuth().OAuth[name]
+	}
+	m.Info.Auth.Form = newOAuthForm(name, scheme, saved)
+	m.Info.Auth.Status = ""
+	return m
+}
+
+func (m Model) handleOAuthFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	form, result, cmd := m.Info.Auth.Form.Update(msg)
+	m.Info.Auth.Form = form
+	switch result {
+	case oauthFormCancelled:
+		m.Info.Auth.Form = oauthFormState{}
+	case oauthFormSubmitted:
+		var envVars map[string]string
+		if m.Store != nil {
+			if err := m.Store.SetOAuthClient(form.Scheme, form.client()); err != nil {
+				m.Info.Auth.Status = err.Error()
+				return m, nil
+			}
+			envVars, _ = loadEnvAndAuth(m.Store)
+		}
+		m.Info.Auth.Form = oauthFormState{}
+		if m.HTTPClient == nil {
+			return m, nil
+		}
+		m.Info.Auth.Status = "Requesting token..."
+		if form.flow().Type == openapi.FlowAuthorizationCode {
+			m.Info.Auth.Status = "Waiting for you to sign in in the browser..."
+		}
+		return m, form.tokenCmd(m.HTTPClient, envVars)
+	}
+	return m, cmd
+}
+
+// applyOAuthToken stores a received token. The popup may have been closed in
+// the meantime, so the outcome goes to the status bar as well.
+func (m Model) applyOAuthToken(msg oauthTokenMsg) Model {
+	status := "Token stored for " + msg.scheme
+	if msg.err != nil {
+		status = "No token for " + msg.scheme + ": " + msg.err.Error()
+	} else if m.Store != nil {
+		if err := m.Store.SetCredential(msg.scheme, msg.token); err != nil {
+			status = err.Error()
+		}
+	}
+	m.Info.Auth.Status = status
+	m.Notice = status
+	return m
 }

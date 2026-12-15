@@ -29,19 +29,97 @@ import (
 	"strings"
 )
 
-// Encode serializes v as human-editable text for contentType. Falls back
-// to JSON for any type it doesn't specifically recognize (including an
-// empty string), matching the wire-format default request.Build() itself
-// falls back to.
-func Encode(contentType string, v any) string {
-	switch contentType {
-	case "application/x-www-form-urlencoded":
+// Multipart is the content type whose editable text is "key=value" lines
+// with "key=@path" attaching a file.
+const Multipart = "multipart/form-data"
+
+// filePlaceholder is the one scaffolded value allowed to start with "@"; it
+// must match openapi.FilePlaceholder.
+const filePlaceholder = "@path/to/file"
+
+// IsJSON reports whether contentType carries JSON, including vendor types
+// like application/problem+json.
+func IsJSON(contentType string) bool {
+	t := mediaType(contentType)
+	return t == "" || strings.HasSuffix(t, "/json") || strings.HasSuffix(t, "+json")
+}
+
+// IsXML reports whether contentType carries XML.
+func IsXML(contentType string) bool {
+	t := mediaType(contentType)
+	return strings.HasSuffix(t, "/xml") || strings.HasSuffix(t, "+xml")
+}
+
+// IsBinary reports whether a body of this type is a file rather than text
+// worth editing.
+func IsBinary(contentType string) bool {
+	t := mediaType(contentType)
+	return !IsJSON(t) && !IsXML(t) && !strings.HasPrefix(t, "text/") &&
+		t != "application/x-www-form-urlencoded" && t != Multipart &&
+		t != "application/yaml" && t != "application/x-yaml" && t != "application/graphql"
+}
+
+func mediaType(contentType string) string {
+	t, _, _ := strings.Cut(contentType, ";")
+	return strings.ToLower(strings.TrimSpace(t))
+}
+
+// Encode serializes v as human-editable text for contentType, with "root"
+// as the element name of an XML body.
+func Encode(contentType string, v any) string { return EncodeNamed(contentType, v, "root") }
+
+// EncodeNamed is Encode with an explicit XML root element name.
+func EncodeNamed(contentType string, v any, root string) string {
+	text, isText := v.(string)
+	switch {
+	case mediaType(contentType) == "application/x-www-form-urlencoded":
 		return encodeFormURLEncoded(v)
-	case "application/xml", "text/xml":
-		return encodeXML(v, "root")
-	default:
+	case mediaType(contentType) == Multipart:
+		return encodeMultipartText(v)
+	case IsXML(contentType):
+		// A string example of an XML body is the document itself.
+		if isText && strings.HasPrefix(strings.TrimSpace(text), "<") {
+			return text
+		}
+		return encodeXML(v, root)
+	case IsJSON(contentType):
+		// Likewise a JSON document written as a string example.
+		if trimmed := strings.TrimSpace(text); isText && (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && json.Valid([]byte(text)) {
+			return text
+		}
 		return jsonPretty(v)
+	case isText && IsBinary(contentType):
+		return escapeFileRef(text)
+	case isText:
+		return text
 	}
+	return jsonPretty(v)
+}
+
+// encodeMultipartText writes the same lines as a form body. The values come
+// from the spec, which must not be able to make the app attach a local file:
+// a leading "@" is escaped, and line breaks can't start a field of their own.
+func encodeMultipartText(v any) string {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return ""
+	}
+	oneLine := strings.NewReplacer("\r", "", "\n", " ")
+	keyChars := strings.NewReplacer("\r", "", "\n", " ", "=", "_")
+	var lines []string
+	for _, k := range sortedAnyKeys(obj) {
+		for _, line := range formFieldLines("", obj[k]) {
+			lines = append(lines, keyChars.Replace(k)+"="+escapeFileRef(oneLine.Replace(line[1:])))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func escapeFileRef(s string) string {
+	if strings.HasPrefix(s, "@") && s != filePlaceholder {
+		return `\` + s
+	}
+	return s
 }
 
 // WireEncode converts Encode's human-editable text into the actual bytes
@@ -56,12 +134,17 @@ func WireEncode(contentType, text string) string {
 	return text
 }
 
+// jsonPretty leaves <, > and & as they are; json.Marshal would turn them
+// into \u003c escapes nobody wants to edit.
 func jsonPretty(v any) string {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		return ""
 	}
-	return string(b)
+	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 func jsonCompact(v any) string {

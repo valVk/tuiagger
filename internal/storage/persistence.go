@@ -39,7 +39,14 @@ func NewStore(collectionDir, cwd string) (*Store, error) {
 		}
 		cwd = wd
 	}
-	return &Store{collectionDir: collectionDir, cwd: cwd}, nil
+	s := &Store{collectionDir: collectionDir, cwd: cwd}
+	// Files written by earlier versions were world-readable.
+	for _, path := range []string{s.savedRequestsPath(), s.overridesPath(), s.authPath(), s.environmentsPath()} {
+		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
+			_ = os.Chmod(path, 0o600)
+		}
+	}
+	return s, nil
 }
 
 // savedRequestsPath always lives under cwd/.tuiagger — saved requests are
@@ -60,7 +67,9 @@ func (s *Store) authPath() string         { return s.scopedPath(authFile) }
 func (s *Store) environmentsPath() string { return s.scopedPath(environmentsFile) }
 
 // atomicWriteJSON writes data to path via a tmp-file-then-rename so a crash
-// mid-write can never leave a truncated/corrupt store on disk.
+// mid-write can never leave a truncated/corrupt store on disk. Every store
+// may hold secrets (tokens in auth, environments or plain headers), so all
+// of them are readable by the owner only.
 func atomicWriteJSON(path string, data any) error {
 	encoded, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
@@ -70,7 +79,9 @@ func atomicWriteJSON(path string, data any) error {
 		return err
 	}
 	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, encoded, 0o644); err != nil {
+	// WriteFile keeps the mode of a file left over from a crash.
+	_ = os.Remove(tmpPath)
+	if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmpPath, path)
@@ -263,6 +274,16 @@ func (s *Store) SetCredential(schemeName, value string) error {
 		store.Credentials = map[string]string{}
 	}
 	store.Credentials[schemeName] = value
+	return s.SaveAuth(store)
+}
+
+// SetOAuthClient stores the client configuration of an OAuth scheme.
+func (s *Store) SetOAuthClient(schemeName string, client OAuthClient) error {
+	store := s.LoadAuth()
+	if store.OAuth == nil {
+		store.OAuth = map[string]OAuthClient{}
+	}
+	store.OAuth[schemeName] = client
 	return s.SaveAuth(store)
 }
 

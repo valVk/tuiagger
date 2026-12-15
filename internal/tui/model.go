@@ -66,6 +66,15 @@ type Model struct {
 	ShowInfo bool
 	Info     infoPopupState
 
+	Search searchState
+
+	ShowSchemas bool
+	Schemas     schemaBrowserState
+
+	// Notice is a one-off message shown in the status bar until the next
+	// keypress.
+	Notice string
+
 	// Source is the collection/path/URL the spec was loaded from, kept for
 	// Ctrl+R reload (re-runs openapi.ParseOpenAPISpec against it).
 	Source      string
@@ -90,8 +99,7 @@ func New(spec *openapi.ParsedSpec, collectionName string) Model {
 		ExpandedTags:   make(map[string]bool, len(spec.Tags)),
 		ActivePanel:    PanelLeft,
 	}
-	m.FlatList = buildFlatList(m.AllTags, m.EndpointsByTag, m.SavedRequestsByTag, m.ExpandedTags)
-	return m
+	return m.rebuildFlatList()
 }
 
 // WithServices injects the HTTP client and persistence store — split from
@@ -115,7 +123,7 @@ func (m Model) refreshSavedRequests() Model {
 	m.CustomTags = store.CustomTags
 	m.SavedRequestsByTag = groupByTag(store.Requests)
 	m.AllTags = computeAllTags(m.Spec.Tags, store.CustomTags, store.Requests)
-	m.FlatList = buildFlatList(m.AllTags, m.EndpointsByTag, m.SavedRequestsByTag, m.ExpandedTags)
+	m = m.rebuildFlatList()
 	m.LeftIndex = m.safeLeftIndex()
 	return m
 }
@@ -158,7 +166,8 @@ func (m Model) isEditingText() bool {
 	return m.TryIt.EditingPath || m.TryIt.ParamEditing || m.TryIt.EditingBody ||
 		m.Manual.EditingPath || m.Manual.ParamEditing || m.Manual.EditingBody ||
 		m.Manual.ShowSaveDialog || m.Mode == ModeRenameTag ||
-		m.Info.Auth.Editing || m.Info.Environments.InsertingVar || m.Info.Environments.AddingEnv
+		m.Search.Typing || (m.ShowSchemas && m.Schemas.Filtering) ||
+		m.Info.Auth.Editing || m.Info.Auth.Form.Active || m.Info.Environments.InsertingVar || m.Info.Environments.AddingEnv
 }
 
 func (m Model) isCustomTag(name string) bool {
@@ -219,9 +228,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.Viewer, cmd = m.Viewer.Update(msg)
 		return m, cmd
+	case bodyEditedMsg:
+		return m.applyEditedBody(msg), nil
+	case responseSavedMsg:
+		m.Notice = "Saved response to " + msg.path
+		if msg.err != nil {
+			m.Notice = "Could not save response: " + msg.err.Error()
+		}
+		return m, nil
+	case oauthTokenMsg:
+		return m.applyOAuthToken(msg), nil
 	case reloadMsg:
 		return m.applyReload(msg), nil
 	case tea.KeyMsg:
+		m.Notice = ""
 		return m.handleKey(msg)
 	}
 	return m, nil
@@ -239,7 +259,7 @@ func (m Model) applyReload(msg reloadMsg) Model {
 	m.EndpointsByTag = openapi.GetEndpointsByTag(msg.spec.Endpoints)
 	// Preserve which tags were expanded across the reload, same as TS
 	// (usePanelNavigation's expandedTags is untouched by a spec refresh).
-	m.FlatList = buildFlatList(m.AllTags, m.EndpointsByTag, m.SavedRequestsByTag, m.ExpandedTags)
+	m = m.rebuildFlatList()
 	m.LeftIndex = m.safeLeftIndex()
 	m.Mode = ModeBrowse
 	m.Viewer = responseViewer{}
@@ -283,6 +303,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.ShowInfo {
 		return m.handleInfoKey(msg)
 	}
+	if m.ShowSchemas {
+		var done bool
+		var cmd tea.Cmd
+		m.Schemas, done, cmd = m.Schemas.Update(msg, max(m.Height-8, 10))
+		m.ShowSchemas = !done
+		return m, cmd
+	}
+	if m.Search.Typing {
+		return m.handleSearchKey(msg)
+	}
 
 	// Every other mode has its own Update entry point; browse (the
 	// default/fallthrough Mode) has handleBrowseKey in browse.go —
@@ -300,6 +330,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
+// leftPanelWidth is the left panel's outer width; the right panel takes the
+// rest of the terminal.
+func (m Model) leftPanelWidth() int {
+	pct := 30
+	if m.LeftExpanded {
+		pct = 50
+	}
+	return max(m.Width*pct/100, 20)
+}
+
 // rightPanelLayout replicates View()/renderRightPanel's layout math
 // (leftWidth/rightWidth/inner/visibleHeight) — shared by scrollToResponse
 // and clampRightScroll below so both compute scroll positions against the
@@ -310,12 +350,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // rightPanelLineCount needs both conventions available.
 func (m Model) rightPanelLayout() (rightWidth, inner, visibleHeight int) {
 	contentHeight := max(m.Height-8, 10)
-	leftWidthPct := 30
-	if m.LeftExpanded {
-		leftWidthPct = 50
-	}
-	leftWidth := max(m.Width*leftWidthPct/100, 20)
-	rightWidth = max(m.Width-leftWidth-2, 20)
+	rightWidth = max(m.Width-m.leftPanelWidth(), 20)
 	return rightWidth, max(rightWidth-4, 1), max(contentHeight-2, 1)
 }
 
@@ -343,6 +378,8 @@ func (m Model) rightPanelLineCount(rightWidth, inner int) int {
 		return len(m.renderTagLines(item.TagName, inner))
 	case ItemEndpoint:
 		return len(m.renderEndpointLines(item.Endpoint, m.ActivePanel == PanelRight, inner))
+	case ItemSavedRequest:
+		return len(m.renderSavedRequestLines(item.SavedRequest, inner))
 	}
 	return 0
 }
@@ -374,16 +411,19 @@ func (m Model) clampRightScroll() int {
 // mode isn't covered yet).
 func (m Model) scrollToResponse() int {
 	item := m.selectedItem()
-	if item == nil || item.Type != ItemEndpoint || m.Mode == ModeManual {
+	if item == nil || item.Type == ItemTag || m.Mode == ModeManual {
 		return 0
 	}
 
 	_, inner, _ := m.rightPanelLayout()
 
 	var lines []string
-	if m.Mode == ModeTryIt {
+	switch {
+	case m.Mode == ModeTryIt:
 		lines, _ = m.renderTryItLines(item.Endpoint, inner)
-	} else {
+	case item.Type == ItemSavedRequest:
+		lines = m.renderSavedRequestLines(item.SavedRequest, inner)
+	default:
 		lines = m.renderEndpointLines(item.Endpoint, m.ActivePanel == PanelRight, inner)
 	}
 	responseLines := m.renderResponseBlock(inner)

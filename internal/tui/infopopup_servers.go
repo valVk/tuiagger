@@ -64,6 +64,13 @@ func (s serversPanelState) View(servers []openapi.Server, selectedServer int, ac
 			line += lipgloss.NewStyle().Foreground(color2xx).Render("  active")
 		}
 		lines = append(lines, line)
+		for _, v := range srv.Variables {
+			text := "{" + v.Name + "} default " + v.Default
+			if len(v.Enum) > 0 {
+				text += ", one of " + strings.Join(v.Enum, " | ")
+			}
+			lines = append(lines, dimStyle.Render("      "+text+"  (override with an environment variable)"))
+		}
 	}
 	return lines
 }

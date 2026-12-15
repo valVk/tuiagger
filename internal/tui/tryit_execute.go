@@ -54,7 +54,7 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, values map[string
 	specParams := ep.Operation.Parameters
 	requestBody := ep.Operation.RequestBody
 	security := ep.Operation.Security
-	if len(security) == 0 {
+	if security == nil { // an empty list means "no auth", not "inherit"
 		security = m.Spec.Spec.Security
 	}
 	var securitySchemes map[string]openapi.SecurityScheme
@@ -63,6 +63,10 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, values map[string
 	}
 	servers := m.Spec.Spec.Servers
 	selectedServer := m.SelectedServer
+	if len(ep.Operation.Servers) > 0 {
+		servers, selectedServer = ep.Operation.Servers, 0
+	}
+	accept := acceptFor(ep.Operation)
 	client := m.HTTPClient
 	store := m.Store
 
@@ -123,11 +127,12 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, values map[string
 		// mode's quick-execute 'e' on an endpoint with no saved override
 		// yet) — same realistic-data scaffold, just generated here instead
 		// of once up front.
-		if body == "" && requestBody != nil && isWriteMethod(effectiveMethod) {
+		if body == "" && requestBody != nil && request.AllowsBody(effectiveMethod) {
 			body = scaffoldFor(requestBody.Content, effectiveContentType, true)
 		}
 
 		spec := buildRequestSpec(servers, selectedServer, store, collector, effectiveMethod, path, body, effectiveContentType, security, securitySchemes)
+		spec.Accept = accept
 
 		if client == nil {
 			return responseMsg{response: &request.Response{Error: "no HTTP client configured"}}

@@ -1,8 +1,11 @@
 package tui
 
 import (
-	"sort"
+	"cmp"
+	"slices"
+	"strings"
 
+	"github.com/valVK/tuiagger/internal/bodyformat"
 	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/storage"
 )
@@ -50,29 +53,28 @@ func (c contentTypeCycle) IndexOf(contentType string) int {
 	return 0
 }
 
-// unsupportedContentTypes are declared-but-not-yet-encodable request body
-// formats, filtered out of sortedContentTypes below so selecting one can't
-// silently produce an empty/wrong body: multipart/form-data needs a
-// file-attach UI and a generated boundary (deliberately deferred, see
-// CLAUDE.md's Out of Scope — "File uploads / FormData"); application/
-// octet-stream is raw binary, not something a schema-driven scaffolder can
-// represent at all.
-var unsupportedContentTypes = map[string]bool{
-	"multipart/form-data":      true,
-	"application/octet-stream": true,
-}
-
-// sortedContentTypes matches sortedResponseCodes' shape (browse.go): the
-// declared content-type keys, sorted for deterministic cycling, minus
-// formats this app can't yet encode.
+// sortedContentTypes lists the declared content types in a stable order:
+// JSON first, then structured text formats, then files, so the default tab
+// is the one most worth editing.
 func sortedContentTypes(content map[string]openapi.MediaType) []string {
-	var types []string
+	types := make([]string, 0, len(content))
 	for ct := range content {
-		if !unsupportedContentTypes[ct] {
-			types = append(types, ct)
-		}
+		types = append(types, ct)
 	}
-	sort.Strings(types)
+	rank := func(ct string) int {
+		switch {
+		case ct == "application/json":
+			return 0
+		case bodyformat.IsJSON(ct):
+			return 1
+		case bodyformat.IsBinary(ct):
+			return 3
+		}
+		return 2
+	}
+	slices.SortFunc(types, func(a, b string) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(a, b))
+	})
 	return types
 }
 
@@ -105,9 +107,9 @@ func rawContentType(ep *openapi.ParsedEndpoint, tab int) string {
 // manualContentTypes is the manual builder's fixed content-type cycle —
 // unlike TryIt, the manual builder has no spec/schema to enumerate
 // declared content types from (a hand-built request can be anything), so
-// this is a fixed 3-way toggle instead of a sortedContentTypes(...)
+// this is a fixed toggle instead of a sortedContentTypes(...)
 // lookup.
-var manualContentTypes = []string{"application/json", "application/x-www-form-urlencoded", "application/xml"}
+var manualContentTypes = []string{"application/json", "application/x-www-form-urlencoded", "application/xml", bodyformat.Multipart, "application/octet-stream"}
 
 func manualContentTypeCycle() contentTypeCycle {
 	return contentTypeCycle{types: manualContentTypes}

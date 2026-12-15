@@ -10,6 +10,7 @@ import (
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/request"
 )
 
@@ -247,6 +248,8 @@ func colorizeCurlFlag(s string) string {
 // renders green — an existing TS quirk, replicated here rather than fixed.
 func responseStatusColor(status int) lipgloss.Color {
 	switch {
+	case status == 0: // never got a response
+		return color5xx
 	case status < 300:
 		return color2xx
 	case status < 400:
@@ -301,6 +304,12 @@ func (v responseViewer) render(resp *request.Response, curl string, active bool,
 	lines = append(lines, statusText+strings.Repeat(" ", gap)+right)
 	lines = append(lines, strings.Repeat("─", max(width, 0)))
 
+	if resp.Error != "" {
+		for l := range strings.SplitSeq(ansi.Wrap(resp.Error, max(width, 1), ""), "\n") {
+			lines = append(lines, lipgloss.NewStyle().Foreground(color5xx).Render(l))
+		}
+	}
+
 	if v.Tab == tabRequestBody {
 		lines = append(lines, dimStyle.Bold(true).Render(resp.RequestMethod+" "+resp.RequestURL))
 		for _, k := range sortedKeys(resp.RequestHeaders) {
@@ -317,7 +326,9 @@ func (v responseViewer) render(resp *request.Response, curl string, active bool,
 
 	if len(resp.Headers) > 0 {
 		for _, k := range sortedKeys(resp.Headers) {
-			lines = append(lines, dimStyle.Render(k+": ")+resp.Headers[k])
+			for value := range strings.SplitSeq(resp.Headers[k], "\n") {
+				lines = append(lines, dimStyle.Render(k+": ")+value)
+			}
 		}
 		lines = append(lines, strings.Repeat("─", max(width, 0)))
 	}
@@ -354,7 +365,7 @@ func (v responseViewer) render(resp *request.Response, curl string, active bool,
 			// longer than one viewport — found via a user report that they
 			// "lost" the J/K hint (it used to only show once content
 			// overflowed, easy to miss that it's there at all otherwise).
-			lines = append(lines, dimStyle.Render("J/K: move  g/G: top/bottom  v: visual  y: yank"))
+			lines = append(lines, dimStyle.Render("J/K: move  g/G: top/bottom  v: visual  y: yank  w: save to file"))
 		}
 	}
 

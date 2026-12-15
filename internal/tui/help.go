@@ -24,6 +24,7 @@ var helpSections = []helpSection{
 		{"q", "Quit"},
 		{"Ctrl+R", "Reload spec"},
 		{"i", "Info panel (servers / auth / envs)"},
+		{"S", "Browse schemas"},
 		{"[", "Toggle left panel width"},
 		{"?", "Toggle this help"},
 	}},
@@ -36,6 +37,7 @@ var helpSections = []helpSection{
 		{"Enter", "Expand / collapse tag"},
 		{"g / G", "First / last item"},
 		{"c / x", "Collapse / expand all tags"},
+		{"f", "Find endpoints (Enter: keep, Esc: clear)"},
 		{"R", "Rename custom tag"},
 		{"D", "Delete custom tag (confirm if non-empty)"},
 	}},
@@ -71,6 +73,10 @@ var helpSections = []helpSection{
 	{"BODY", []helpEntry{
 		{"j", "Focus body"},
 		{"i", "Edit body (scaffolds JSON if empty)"},
+		{"Ctrl+e", "Edit body in $EDITOR"},
+		{"c", "Cycle content type"},
+		{"x", "Cycle documented examples"},
+		{"@path", "Attach a file (multipart / binary bodies)"},
 		{"Esc", "Finish editing / unfocus"},
 	}},
 	{"RESPONSE BODY", []helpEntry{
@@ -80,12 +86,14 @@ var helpSections = []helpSection{
 		{"v", "Toggle visual selection"},
 		{"y", "Yank selection (or full body)"},
 		{"C", "Yank the curl command"},
+		{"w", "Save the body to a file"},
 		{"Esc", "Cancel visual mode"},
 	}},
 	{"INFO PANEL  (i)", []helpEntry{
 		{"Tab", "Switch section (Servers / Auth / Envs)"},
 		{"j / k", "Navigate items"},
-		{"Enter", "Select server / activate env"},
+		{"Enter", "Select server / edit credential / activate env"},
+		{"o", "Get an OAuth token (on an OAuth scheme)"},
 		{"Esc", "Close panel"},
 	}},
 	{"ENVIRONMENTS  (in Info Panel)", []helpEntry{

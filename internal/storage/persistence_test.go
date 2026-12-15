@@ -416,3 +416,26 @@ func TestCollectionScopedVsCwdScopedPaths(t *testing.T) {
 		t.Errorf("expected overrides to fall back to cwd/.tuiagger, got %q", got)
 	}
 }
+
+func TestStoresAreOwnerOnly(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, authFile)
+	if err := os.WriteFile(path, []byte(`{"credentials":{"a":"b"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v, err %v", when, info.Mode().Perm(), err)
+		}
+	}
+	s, err := NewStore(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("existing file")
+	if err := s.SetCredential("x", "y"); err != nil {
+		t.Fatal(err)
+	}
+	check("rewritten file")
+}

@@ -62,6 +62,9 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Info.Auth, cmd = m.Info.Auth.UpdateEdit(msg, m.Store)
 		return m, cmd
 	}
+	if m.Info.Auth.Form.Active {
+		return m.handleOAuthFormKey(msg)
+	}
 	if m.Info.Environments.InsertingVar {
 		var cmd tea.Cmd
 		m.Info.Environments, cmd = m.Info.Environments.UpdateVarEditKey(msg, m.Store)
@@ -110,6 +113,9 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ShowInfo = false
 		}
 	case infoAuth:
+		if key == "o" {
+			return m.enterOAuthForm(), nil
+		}
 		m.Info.Auth = m.Info.Auth.UpdateNav(key, authSchemeNames(m.Spec), m.Store)
 	case infoEnvironments:
 		m.Info.Environments = m.Info.Environments.UpdateListKey(key, m.Store)
@@ -160,16 +166,39 @@ func (m Model) renderInfoPopup(height, width int) string {
 
 	inner := max(width-4, 1)
 
-	lines = append(lines, "")
-	lines = append(lines, m.Info.Servers.View(m.servers(), m.SelectedServer, m.Info.Section == infoServers, inner)...)
-
-	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
-		lines = append(lines, "")
-		lines = append(lines, m.Info.Auth.View(m.Spec, m.Store, m.Info.Section == infoAuth, inner)...)
+	info := m.Spec.Spec.Info
+	for _, fact := range [][]string{
+		{"contact", info.ContactName, info.ContactEmail, info.ContactURL},
+		{"license", info.LicenseName, info.LicenseURL},
+		{"terms", info.TermsOfService},
+	} {
+		if value := strings.Join(strings.Fields(strings.Join(fact[1:], " ")), " "); value != "" {
+			lines = append(lines, dimStyle.Render(fact[0]+": "+value))
+		}
+	}
+	if docs := m.Spec.Spec.ExternalDocs; docs != nil {
+		lines = append(lines, dimStyle.Render("docs: "+docs.URL))
 	}
 
-	lines = append(lines, "")
-	lines = append(lines, m.Info.Environments.View(m.Store, m.Info.Section == infoEnvironments, inner)...)
+	activeStart := 0
+	section := func(id infoSection, content []string) {
+		lines = append(lines, "")
+		if m.Info.Section == id {
+			activeStart = len(lines)
+		}
+		lines = append(lines, content...)
+	}
+	section(infoServers, m.Info.Servers.View(m.servers(), m.SelectedServer, m.Info.Section == infoServers, inner))
+	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
+		section(infoAuth, m.Info.Auth.View(m.Spec, m.Store, m.Info.Section == infoAuth, inner))
+	}
+	section(infoEnvironments, m.Info.Environments.View(m.Store, m.Info.Section == infoEnvironments, inner))
+
+	// Too tall for the terminal: start at the section being used.
+	if len(lines) > height {
+		lines = lines[min(activeStart, len(lines)-height):]
+		lines = lines[:height]
+	}
 
 	return lipgloss.NewStyle().
 		Width(width-2).
@@ -177,5 +206,5 @@ func (m Model) renderInfoPopup(height, width int) string {
 		Padding(0, 1).
 		BorderStyle(lipgloss.DoubleBorder()).
 		BorderForeground(activeBorderColor).
-		Render(strings.Join(lines, "\n"))
+		Render(strings.Join(clipLines(lines, inner), "\n"))
 }
