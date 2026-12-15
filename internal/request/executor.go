@@ -1,21 +1,29 @@
 package request
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/valVK/tuiagger/internal/bodyformat"
 	"github.com/valVK/tuiagger/internal/openapi"
 )
 
 // Response mirrors types/request.ts's ResponseState.
 type Response struct {
-	Status         int
-	StatusText     string
-	Headers        map[string]string
+	Status     int
+	StatusText string
+	// Headers holds repeated headers as one value per line.
+	Headers map[string]string
+	// Body is printable text; Raw is exactly what the server sent.
 	Body           string
+	Raw            []byte
 	TimeMs         int64
 	Error          string
 	RequestMethod  string
@@ -48,7 +56,7 @@ func Execute(client HTTPClient, spec Spec) (*Response, string) {
 			Status: 0, StatusText: "Error", Error: err.Error(),
 			TimeMs:        time.Since(start).Milliseconds(),
 			RequestMethod: built.Method, RequestURL: built.URL,
-			RequestHeaders: headerMap, RequestBody: built.Body,
+			RequestHeaders: headerMap, RequestBody: built.BodyDisplay,
 		}, built.Curl
 	}
 	for _, h := range built.Headers {
@@ -61,41 +69,67 @@ func Execute(client HTTPClient, spec Spec) (*Response, string) {
 		return &Response{
 			Status: 0, StatusText: "Error", Error: err.Error(), TimeMs: elapsed,
 			RequestMethod: built.Method, RequestURL: built.URL,
-			RequestHeaders: headerMap, RequestBody: built.Body,
+			RequestHeaders: headerMap, RequestBody: built.BodyDisplay,
 		}, built.Curl
 	}
 	defer res.Body.Close()
 
 	responseHeaders := make(map[string]string, len(res.Header))
 	for k := range res.Header {
-		responseHeaders[k] = res.Header.Get(k)
+		responseHeaders[k] = printable(strings.Join(res.Header.Values(k), "\n"))
 	}
 
 	bodyBytes, readErr := io.ReadAll(res.Body)
-	var bodyStr string
+	errText := ""
 	if readErr != nil {
-		bodyStr = ""
-	} else if strings.Contains(res.Header.Get("Content-Type"), "application/json") {
-		var v any
-		if json.Unmarshal(bodyBytes, &v) == nil {
-			pretty, _ := json.MarshalIndent(v, "", "  ")
-			bodyStr = string(pretty)
-		} else {
-			bodyStr = string(bodyBytes)
-		}
-	} else {
-		bodyStr = openapi.HTMLToPlainText(string(bodyBytes))
+		errText = "reading response body: " + readErr.Error()
 	}
 
 	return &Response{
 		Status:         res.StatusCode,
 		StatusText:     http.StatusText(res.StatusCode),
 		Headers:        responseHeaders,
-		Body:           bodyStr,
+		Body:           responseText(res.Header.Get("Content-Type"), bodyBytes),
+		Raw:            bodyBytes,
+		Error:          errText,
 		TimeMs:         elapsed,
 		RequestMethod:  built.Method,
 		RequestURL:     built.URL,
 		RequestHeaders: headerMap,
-		RequestBody:    built.Body,
+		RequestBody:    built.BodyDisplay,
 	}, built.Curl
+}
+
+// responseText renders a response body for display. Only HTML is reduced to
+// its text; every other format is shown as received, and JSON is merely
+// re-indented so number precision and key order survive.
+func responseText(contentType string, body []byte) string {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if mediaType != "" && bodyformat.IsJSON(mediaType) {
+		var buf bytes.Buffer
+		if json.Indent(&buf, body, "", "  ") == nil {
+			return printable(buf.String())
+		}
+	}
+	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+		return fmt.Sprintf("(binary response, %d bytes, press w to save it)", len(body))
+	}
+	if mediaType == "text/html" || mediaType == "application/xhtml+xml" {
+		return printable(openapi.HTMLToPlainText(string(body)))
+	}
+	return printable(string(body))
+}
+
+// printable drops control characters, so a response can't send escape
+// sequences to the terminal, and expands tabs, whose width the layout
+// couldn't account for.
+func printable(s string) string {
+	s = strings.ReplaceAll(s, "\t", "    ")
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }

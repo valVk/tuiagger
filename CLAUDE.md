@@ -14,7 +14,7 @@ Tuiagger is a CLI application that renders OpenAPI specifications in an interact
 - **Bubbles** - text input / textarea components
 
 ### OpenAPI Parsing
-- **pb33f/libopenapi** - Parse and validate OpenAPI specs (3.0.x and 3.1.x)
+- **pb33f/libopenapi** - Parse OpenAPI specs (3.0.x, 3.1.x, 3.2.x); Swagger 2.0 is converted to 3.0 first
 
 ### Test Data Generation
 - **gofakeit** - Realistic test data via `{{faker.*.*()}}` interpolation
@@ -58,16 +58,30 @@ tuiagger/
 │   │   ├── infopopup_env.go           # Info popup: ENVIRONMENTS section
 │   │   ├── savedialog.go              # Save dialog for manual requests
 │   │   ├── renametag.go               # Rename-tag overlay
+│   │   ├── search.go                  # Left-panel filter (f), rebuildFlatList
+│   │   ├── schemabrowser.go           # Schemas overlay (S)
+│   │   ├── oauthform.go               # "Get token" form inside the AUTH section
+│   │   ├── editor.go                  # Edit body in $EDITOR (Ctrl+e)
+│   │   ├── saveresponse.go            # Save response body to a file (w)
 │   │   └── help.go                    # Interactive keyboard shortcut cheatsheet
 │   ├── bodyformat/
 │   │   └── bodyformat.go              # Encode/WireEncode — JSON/form-urlencoded/XML body serialization
 │   ├── openapi/
-│   │   ├── parser.go                  # OpenAPI spec loading/parsing (libopenapi)
-│   │   ├── schema.go                  # Schema traversal helpers
+│   │   ├── parser.go                  # Spec loading, external $ref policy, endpoint/tag extraction
+│   │   ├── convert.go                 # libopenapi model -> plain types (shared schema graph)
+│   │   ├── swagger2.go                # Swagger 2.0 -> OpenAPI 3.0 conversion
+│   │   ├── server.go                  # Relative server URLs, {variable} substitution
+│   │   ├── flatten.go                 # allOf merging, nullable oneOf/anyOf
+│   │   ├── format.go                  # Schema outline rendering (bounded)
+│   │   ├── schema.go                  # HTML -> plain text
 │   │   └── scaffold_fake.go           # Auto-generate request body from schema
 │   ├── request/
 │   │   ├── builder.go                 # Build full request from spec + overrides
 │   │   ├── collector.go               # Collect/merge parameters from spec
+│   │   ├── paramstyle.go              # style/explode serialization, parameter validation
+│   │   ├── auth.go                    # Security requirement selection, credential injection
+│   │   ├── body.go                    # Wire encoding: multipart, binary, @file references
+│   │   ├── oauth.go                   # OAuth2 / OpenID token requests (PKCE, callback server)
 │   │   ├── curl.go                    # Curl command generation
 │   │   ├── executor.go                # HTTP request execution
 │   │   ├── faker.go                   # {{faker.*}} interpolation
@@ -131,6 +145,7 @@ Global:
   i             - Toggle info panel (servers / auth / environments)
   ?             - Toggle help cheatsheet
   [             - Toggle left panel width
+  S             - Browse component schemas
 
 Panel Navigation:
   h / Left      - Focus left panel
@@ -141,6 +156,7 @@ Left Panel:
   Enter         - Expand/collapse tag
   g / G         - First / last item
   c / x         - Collapse / expand all tags
+  f             - Find endpoints (every word must match; Enter keeps the filter, Esc clears it)
   R             - Rename tag (custom tags only)
   D             - Delete tag, with confirm if non-empty (custom tags only)
 
@@ -165,6 +181,8 @@ Try It Out:
   j (past last param) - Focus the BODY section
   i (body focused)     - Edit body (scaffolds realistic data if empty)
   c (body focused)     - Cycle the request body's content type (json / form / xml)
+  x (body focused)     - Cycle documented examples, then schema-generated data
+  Ctrl+e (body focused) - Edit body in $EDITOR (also in the manual builder)
   k / Esc (body focused) - Back to parameters / exit try-it-out
 
 Parameters / Headers:
@@ -183,12 +201,14 @@ Response Body:
   v             - Toggle visual selection mode
   y             - Yank selection (or full body) to clipboard
   C             - Yank the generated curl command to clipboard
+  w             - Save the raw body to tuiagger-response-<time>.<ext> in cwd
   Esc           - Cancel visual mode
 
 Info Panel (i):
   Tab           - Switch section (Servers / Auth / Environments)
   j / k         - Navigate items
-  Enter         - Select server / activate environment
+  Enter         - Select server / edit credential / activate environment
+  o             - Get an OAuth token (AUTH section, oauth2 / openIdConnect schemes)
   Esc           - Close panel
 
 Environments:
@@ -225,14 +245,14 @@ Save Dialog (s):
 ### Try It Out
 - Press `t` on any endpoint to enter edit mode
 - Fill in path, query, header parameters; the request body auto-fills with realistic generated data and is fully editable (`j` past the last parameter row to focus it, `i` to edit)
-- When an endpoint declares more than one request body content type (`application/json`, `application/x-www-form-urlencoded`, `application/xml`), cycle between them with `c` while BODY is focused — the body is re-scaffolded and the `Content-Type` header sent on execute follows the selected tab
+- When an endpoint declares more than one request body content type, cycle between them with `c` while BODY is focused — the body is re-scaffolded and the `Content-Type` header sent on execute follows the selected tab
 - `application/x-www-form-urlencoded` bodies are shown/edited as plain `key=value` lines (one field per line, unescaped; a plain array repeats its key, e.g. `tags=a` / `tags=b`), not the actual percent-encoded wire text — percent-encoding happens once, automatically, right before the request is sent
 - Press `e` to execute; view response with status, headers, body, and curl command
 - Parameter values, body, and the selected content type persist per-endpoint as overrides in `.tuiagger/overrides.json`
 
 ### Manual Request Builder
 - Press `m` to create custom requests not defined in the spec
-- Cycle the request body's content type (`application/json` / `application/x-www-form-urlencoded` / `application/xml`) with `c` while BODY is focused — no spec to read declared types from, so this is always the same fixed 3-way choice
+- Cycle the request body's content type (JSON / form-urlencoded / XML / multipart / octet-stream) with `c` while BODY is focused — no spec to read declared types from, so this is always the same fixed list
 - Assign to existing or new custom tags, or leave untagged (goes to the `default` tag)
 - Save for reuse (stored in `.tuiagger/saved-requests.json`)
 - Saved requests appear with `*` in the left panel
@@ -241,13 +261,18 @@ Save Dialog (s):
 ### Environments
 - Create named variable sets (e.g. `dev`, `staging`, `prod`) in the info panel
 - Reference variables with `{{variableName}}` in parameter values, headers, and bodies
+- Also usable in paths, server URLs and credentials
+- A variable named like a server `{variable}` overrides its default
+- `baseUrl` supplies the host when the spec's server URL is relative and the spec was loaded from disk
 - Active environment shown in the header bar
 - Stored per-collection in `environments.json`
 
 ### Auth
-- Configure Bearer token, Basic auth, or API key in the info panel (`i` → Auth)
+- Configure Bearer token, Basic auth (`user:password`), API key (header / query / cookie) or an OAuth2 token in the info panel (`i` → Auth)
+- `o` requests a token: client credentials, password, authorization code with PKCE (redirect URL `http://127.0.0.1:8765/callback`), or OpenID Connect discovery. The implicit flow needs a pasted token
+- Schemes required together are all applied; `security: []` operations get no credentials
 - Applied automatically to executed requests
-- Stored per-collection in `auth.json`
+- Stored per-collection in `auth.json` (all data files are mode 0600)
 
 ### Faker Interpolation
 - Use `{{faker.internet.email()}}`, `{{faker.person.fullName()}}`, etc. in any field
@@ -255,7 +280,12 @@ Save Dialog (s):
 
 ### External Editor
 - Edit request body in `$EDITOR` (falls back to `vi`)
-- Temp file named `tuiagger-body-<timestamp>.json`
+- `Ctrl+e` while BODY is focused; `$EDITOR` may include arguments (`code --wait`)
+- Temp file named `tuiagger-body-<random>.json` (or `.xml` / `.txt`), removed afterwards
+
+### File Uploads
+- `multipart/form-data`: `name=value` lines, `name=@path` attaches a file; `application/octet-stream` and other binary types: a single `@path`
+- `\@` sends a literal leading `@`. Values scaffolded from the spec are escaped this way, so a spec can never attach a local file — keep that property when touching `bodyformat.Encode`
 
 ### Response Viewer
 - Visual selection mode (`v`) to select lines, `y` to yank to clipboard
@@ -325,19 +355,17 @@ https://petstore3.swagger.io/api/v3/openapi.json
 ## Scope
 
 **In Scope:**
-- JSON and YAML OpenAPI specs (3.0.x, 3.1.x)
-- Path, query, header parameters
-- Request bodies: JSON, `application/x-www-form-urlencoded`, XML (scaffolding, editing, and sending); response bodies stay a read-only display, format-agnostic
+- JSON and YAML OpenAPI specs (3.0.x, 3.1.x, 3.2.x) and Swagger 2.0, external `$ref`s
+- Path, query, header, cookie parameters with style/explode and validation
+- Request bodies: JSON, `application/x-www-form-urlencoded`, XML, multipart and binary uploads (scaffolding, editing, and sending); response bodies stay a read-only display, format-agnostic
 - Manual request builder with save/edit/delete
 - Environments with variable interpolation
-- Auth (Bearer, Basic, API key)
+- Auth (Bearer, Basic, API key, OAuth2 / OpenID Connect)
 - Faker interpolation in parameter values and bodies
 - Body scaffolding from schema
 - External editor (`$EDITOR`) for request bodies
 - Local persistence per collection
 
 **Out of Scope:**
-- File uploads / `multipart/form-data` (`application/x-www-form-urlencoded` is supported; multipart needs a file-attach UI and binary content this app doesn't have)
-- OAuth flows
 - Request history
 - WebSocket / streaming responses

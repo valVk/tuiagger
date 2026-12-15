@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -21,7 +22,7 @@ func (m Model) renderManualPanel(height, width int) string {
 	visibleHeight := max(height-2, 1)
 	start := min(m.RightScroll, max(len(lines)-1, 0))
 	end := min(start+visibleHeight, len(lines))
-	visible := lines[start:end]
+	visible := clipLines(lines[start:end], max(width-4, 1))
 	for len(visible) < visibleHeight {
 		visible = append(visible, "")
 	}
@@ -124,7 +125,7 @@ func (m Model) renderManualLines(width int) []string {
 	addSelected := paramsActive && manual.ParamCursor == len(params)
 	lines = append(lines, renderAddParamRow(addSelected, addSelected && manual.ParamEditing && manual.ParamAddNew, widgets))
 
-	if isWriteMethod(method) {
+	if request.AllowsBody(method) {
 		contentType := manualSelectedContentType(manual.ContentTypeTab)
 		lines = append(lines, "")
 		lines = append(lines, renderBodyHeading(manualContentTypes, contentType, manual.BodyFocused, false)...)

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/valVK/tuiagger/internal/bodyformat"
 	"github.com/valVK/tuiagger/internal/openapi"
 )
 
@@ -22,6 +23,26 @@ func (m Model) renderTryItBodySection(op *openapi.Operation, width int) []string
 	contentType := selectedContentType(m.TryIt.Endpoint, m.TryIt.ContentTypeTab)
 
 	lines := renderBodyHeading(types, contentType, m.TryIt.BodyFocused, required)
+
+	if op.RequestBody != nil {
+		if examples := op.RequestBody.Content[contentType].AllExamples(); len(examples) > 0 {
+			label := "generated from schema"
+			if i := m.TryIt.ExampleTab; i < len(examples) {
+				label = examples[i].Name
+				if examples[i].Summary != "" {
+					label += " - " + examples[i].Summary
+				}
+			}
+			line := dimStyle.Render("example: ") + label
+			if m.TryIt.BodyFocused {
+				line += dimStyle.Render("  x:next")
+			}
+			lines = append(lines, line)
+		}
+	}
+	if contentType == bodyformat.Multipart || bodyformat.IsBinary(contentType) {
+		lines = append(lines, dimStyle.Render("@path attaches a file"))
+	}
 
 	var emptyLines []string
 	unfocusedHint := "j to focus, i to edit"

@@ -23,6 +23,15 @@ func (c *ParameterCollector) disabled(name string) bool {
 	return slices.Contains(c.DisabledParams, name)
 }
 
+// specValue is what will be sent for p: the entered value, or p's default.
+func (c *ParameterCollector) specValue(p openapi.Parameter) string {
+	value := c.ParameterValues[p.Name]
+	if value == "" {
+		value = ValueText(p.DefaultValue())
+	}
+	return Interpolate(value, c.EnvVars)
+}
+
 func (c *ParameterCollector) collect(in string) []storage.KeyValuePair {
 	var params []storage.KeyValuePair
 
@@ -30,9 +39,8 @@ func (c *ParameterCollector) collect(in string) []storage.KeyValuePair {
 		if p.In != in || c.disabled(p.Name) {
 			continue
 		}
-		value := Interpolate(c.ParameterValues[p.Name], c.EnvVars)
-		if value != "" {
-			params = append(params, storage.KeyValuePair{ID: p.Name, Key: p.Name, Value: value, Enabled: true})
+		if value := c.specValue(p); value != "" {
+			params = append(params, serializeParam(p, value)...)
 		}
 	}
 
@@ -52,17 +60,36 @@ func (c *ParameterCollector) QueryParams() []storage.KeyValuePair { return c.col
 // HeaderParams returns enabled header parameters (spec + custom).
 func (c *ParameterCollector) HeaderParams() []storage.KeyValuePair { return c.collect("header") }
 
-// ApplyPathParams substitutes {name} placeholders in path with interpolated,
+// CookieParams returns enabled cookie parameters (spec + custom).
+func (c *ParameterCollector) CookieParams() []storage.KeyValuePair { return c.collect("cookie") }
+
+// Problems lists what is wrong with the spec parameters' values. Disabling a
+// parameter skips its checks, so a deliberately invalid request is still
+// possible with a custom row.
+func (c *ParameterCollector) Problems() []string {
+	var out []string
+	for _, p := range c.SpecParams {
+		if c.disabled(p.Name) {
+			continue
+		}
+		if msg := validateParam(p, c.specValue(p)); msg != "" {
+			out = append(out, p.Name+" ("+p.In+"): "+msg)
+		}
+	}
+	return out
+}
+
+// ApplyPathParams interpolates {{env}} references in path, then substitutes
+// {name} placeholders with interpolated,
 // URL-escaped parameter values (spec + custom).
 func (c *ParameterCollector) ApplyPathParams(path string) string {
-	result := path
+	result := Interpolate(path, c.EnvVars)
 
 	for _, p := range c.SpecParams {
 		if p.In != "path" || c.disabled(p.Name) {
 			continue
 		}
-		value := Interpolate(c.ParameterValues[p.Name], c.EnvVars)
-		result = strings.ReplaceAll(result, "{"+p.Name+"}", url.PathEscape(value))
+		result = strings.ReplaceAll(result, "{"+p.Name+"}", serializePathParam(p, c.specValue(p)))
 	}
 
 	for _, p := range c.CustomParams {

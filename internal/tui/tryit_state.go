@@ -1,11 +1,10 @@
 package tui
 
 import (
-	"fmt"
+	"cmp"
 	"maps"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -13,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/valVK/tuiagger/internal/bodyformat"
 	"github.com/valVK/tuiagger/internal/openapi"
+	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -80,6 +80,9 @@ type tryItState struct {
 	// supported types, so the zero value naturally preserves prior
 	// behavior for the common case with no restore-on-entry logic needed).
 	ContentTypeTab int
+	// ExampleTab selects among the content type's documented examples; one
+	// past the last means "generated from the schema".
+	ExampleTab int
 
 	ShowResetConfirm bool
 }
@@ -201,19 +204,6 @@ func setBodyValue(ta textarea.Model, value string) textarea.Model {
 	return ta
 }
 
-// selectedSchema looks up the schema for whichever content type is
-// currently selected — unlike firstSchema (used for read-only docs
-// display, where any declared content type is a reasonable thing to show),
-// scaffolding a body a user will actually send needs the exact type
-// they've picked, not whichever Go's nondeterministic map iteration order
-// happens to yield.
-func selectedSchema(content map[string]openapi.MediaType, contentType string) *openapi.Schema {
-	if mt, ok := content[contentType]; ok {
-		return mt.Schema
-	}
-	return nil
-}
-
 // scaffoldFor generates and encodes a body for contentType against
 // content's declared schema, or "" if there's no schema for that type or
 // scaffolding produces nothing. fake picks openapi.ScaffoldFakeBody
@@ -226,20 +216,34 @@ func selectedSchema(content map[string]openapi.MediaType, contentType string) *o
 // of being applied by hand at each of the five call sites that used to
 // repeat it, with nothing enforcing they stayed in sync.
 func scaffoldFor(content map[string]openapi.MediaType, contentType string, fake bool) string {
-	schema := selectedSchema(content, contentType)
-	if schema == nil {
+	mt, ok := content[contentType]
+	if !ok {
 		return ""
 	}
-	var scaffolded any
 	if fake {
-		scaffolded = openapi.ScaffoldFakeBody(schema)
-	} else {
-		scaffolded = openapi.ScaffoldPlaceholder(schema)
+		return exampleBody(mt, contentType, 0)
 	}
-	if scaffolded == nil {
+	return encodeForSchema(contentType, openapi.ScaffoldPlaceholder(mt.Schema), mt.Schema)
+}
+
+// exampleBody encodes the media type's example number index; past the last
+// one it generates a body from the schema.
+func exampleBody(mt openapi.MediaType, contentType string, index int) string {
+	if examples := mt.AllExamples(); index < len(examples) {
+		return encodeForSchema(contentType, examples[index].Value, mt.Schema)
+	}
+	return encodeForSchema(contentType, openapi.ScaffoldFakeBody(mt.Schema), mt.Schema)
+}
+
+func encodeForSchema(contentType string, value any, schema *openapi.Schema) string {
+	if value == nil {
 		return ""
 	}
-	return bodyformat.Encode(contentType, scaffolded)
+	root := "root"
+	if s := openapi.Flatten(schema); s != nil {
+		root = cmp.Or(s.XMLName, s.Name, root)
+	}
+	return bodyformat.EncodeNamed(contentType, value, root)
 }
 
 // exitTryIt persists the in-progress edit (params, disabled set, body,
@@ -335,38 +339,27 @@ func (m Model) resetOverride(ep *openapi.ParsedEndpoint) Model {
 	m.TryIt.OverrideMethod = ""
 	m.TryIt.Body = ""
 	m.TryIt.ContentTypeTab = 0
+	m.TryIt.ExampleTab = 0
 	m.TryIt.BodyFocused = false
 	m.TryIt.ShowResetConfirm = false
 	return m
 }
 
+// enumValues lists a parameter's allowed values; for an array parameter,
+// those of its items.
 func enumValues(p openapi.Parameter) []string {
 	if p.Schema == nil {
 		return nil
 	}
-	out := make([]string, 0, len(p.Schema.Enum))
-	for _, e := range p.Schema.Enum {
-		out = append(out, toStr(e))
+	values := p.Schema.Enum
+	if items := openapi.Flatten(p.Schema.Items); len(values) == 0 && items != nil {
+		values = items.Enum
+	}
+	out := make([]string, 0, len(values))
+	for _, e := range values {
+		out = append(out, request.ValueText(e))
 	}
 	return out
-}
-
-// toStr matches JS's `.toString()` coercion used throughout the TS app for
-// enum/example/default values: strings pass through, other JSON scalars are
-// stringified, nil becomes "".
-func toStr(v any) string {
-	switch t := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return t
-	case bool:
-		return strconv.FormatBool(t)
-	case float64:
-		return strconv.FormatFloat(t, 'f', -1, 64)
-	default:
-		return fmt.Sprintf("%v", t)
-	}
 }
 
 func isWriteMethod(method string) bool {

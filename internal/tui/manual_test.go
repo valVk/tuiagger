@@ -264,9 +264,11 @@ func TestManualBodyFocusCCyclesContentType(t *testing.T) {
 	if m.Manual.ContentTypeTab != 1 {
 		t.Errorf("expected 'c' to advance to tab 1, got %d", m.Manual.ContentTypeTab)
 	}
-	m = step(m, "c", "c")
+	for range len(manualContentTypes) - 1 {
+		m = step(m, "c")
+	}
 	if m.Manual.ContentTypeTab != 0 {
-		t.Errorf("expected the cycle to wrap back to tab 0 after 3 presses, got %d", m.Manual.ContentTypeTab)
+		t.Errorf("expected the cycle to wrap back to tab 0, got %d", m.Manual.ContentTypeTab)
 	}
 }
 

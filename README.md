@@ -89,6 +89,14 @@ tuiagger MyAPI
 
 Saved manual requests, try-it-out overrides, and auth/environment config are stored per-collection as JSON files alongside the spec (writes are atomic — write-to-`.tmp`-then-rename — so a killed process mid-write can't corrupt them).
 
+### Relative server URLs
+
+If a spec loaded from disk has a relative server URL (such as `/api/v3`), set a variable named `baseUrl` (e.g. `http://localhost:8080`) in the active environment. Specs loaded from a URL resolve it on their own.
+
+### File uploads
+
+In a `multipart/form-data` body, write `field=@path/to/file`; for binary bodies, just `@path/to/file`. Start a value with `\@` to send a literal `@`.
+
 ## Keyboard Shortcuts
 
 Press `?` inside tuiagger to open the full interactive cheatsheet — it always reflects exactly what's implemented, so treat it as the definitive reference over this table if the two ever disagree.
@@ -100,6 +108,7 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `q` | Quit |
 | `Ctrl+R` | Reload spec |
 | `i` | Open info panel (servers / auth / environments) |
+| `S` | Browse component schemas |
 | `[` | Toggle left panel width |
 | `?` | Toggle help cheatsheet |
 
@@ -118,6 +127,7 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `Enter` | Expand / collapse tag |
 | `g` / `G` | First / last item |
 | `c` / `x` | Collapse / expand all tags |
+| `f` | Find endpoints (`Enter` keeps the filter, `Esc` clears it) |
 | `R` | Rename tag (custom tags only) |
 | `D` | Delete tag, with confirm if non-empty (custom tags only) |
 
@@ -147,6 +157,8 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `k` (at first PARAMETERS row) | Focus the HEADERS section |
 | `j` (past last param) | Focus the BODY section |
 | `i` (body focused) | Edit body (scaffolds realistic data if empty) |
+| `c` / `x` (body focused) | Cycle content type / documented examples |
+| `Ctrl+E` (body focused) | Edit body in `$EDITOR` |
 | `k` / `Esc` (body focused) | Back to parameters / exit try-it-out |
 
 ### Parameters / Headers
@@ -170,6 +182,7 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `v` | Toggle visual selection mode |
 | `y` | Yank selection (or full body) to clipboard |
 | `C` | Yank the generated curl command to clipboard |
+| `w` | Save the raw body to a file |
 | `Esc` | Cancel visual mode |
 
 ### Info Panel (`i`)
@@ -178,7 +191,8 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 |-----|--------|
 | `Tab` | Switch section (Servers / Auth / Environments) |
 | `j` / `k` | Navigate items |
-| `Enter` | Select server / activate environment |
+| `Enter` | Select server / edit credential / activate environment |
+| `o` | Get an OAuth token (OAuth2 / OpenID Connect schemes) |
 | `Esc` | Close panel |
 
 ### Environments

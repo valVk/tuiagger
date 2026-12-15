@@ -2,6 +2,7 @@ package tui
 
 import (
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -70,6 +71,8 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "esc":
 			m.Manual.BodyFocused = false
+		case "ctrl+e":
+			return m, editBodyCmd(m.Manual.Body, manualSelectedContentType(m.Manual.ContentTypeTab))
 		case "c":
 			m.Manual.ContentTypeTab = manualContentTypeCycle().Next(m.Manual.ContentTypeTab)
 		}
@@ -121,7 +124,7 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "j", "down":
 		if m.Manual.ParamCursor < rows-1 {
 			m.Manual.ParamCursor++
-		} else if isWriteMethod(m.Manual.Method) {
+		} else if request.AllowsBody(m.Manual.Method) {
 			m.Manual.BodyFocused = true
 			m.Manual.BodyScrollFloor = m.RightScroll
 		}

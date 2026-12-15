@@ -1,10 +1,11 @@
 package request
 
 import (
-	"encoding/base64"
+	"errors"
 	"slices"
 	"strings"
 
+	"github.com/valVK/tuiagger/internal/bodyformat"
 	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/storage"
 )
@@ -17,6 +18,7 @@ type Spec struct {
 	Path         string // path params already substituted
 	QueryParams  []storage.KeyValuePair
 	HeaderParams []storage.KeyValuePair
+	CookieParams []storage.KeyValuePair
 	Body         string
 	// ContentType is the request body's format, e.g. "application/json",
 	// "application/x-www-form-urlencoded", "application/xml" — a free-form
@@ -24,7 +26,12 @@ type Spec struct {
 	// formats without a type change here. Build() falls back to
 	// "application/json" when this is empty, preserving prior behavior for
 	// any caller that doesn't set it.
-	ContentType       string
+	ContentType string
+	// Accept defaults to "application/json" when empty.
+	Accept string
+	// Problems are reasons this request can't be sent, e.g. a missing
+	// required parameter. Build fails if there are any.
+	Problems          []string
 	OperationSecurity []openapi.SecurityRequirement
 	SecuritySchemes   map[string]openapi.SecurityScheme
 	AuthCredentials   map[string]string
@@ -37,100 +44,91 @@ type BuiltRequest struct {
 	Method  string
 	Headers []HeaderPair
 	Body    string
-	Curl    string
+	// BodyDisplay is Body as readable text; Body may be binary.
+	BodyDisplay string
+	Curl        string
 }
 
-// Build assembles URL, headers (with auth injected from the first
-// satisfied security requirement), and a curl command, matching
-// requestBuilder.ts's RequestBuilder.build().
+// Build assembles URL, headers, auth, body and a curl command.
 func Build(spec Spec) (BuiltRequest, error) {
+	if len(spec.Problems) > 0 {
+		return BuiltRequest{}, errors.New(strings.Join(spec.Problems, "\n"))
+	}
+
 	var headers []HeaderPair
+	find := func(name string) int {
+		return slices.IndexFunc(headers, func(h HeaderPair) bool { return strings.EqualFold(h.Name, name) })
+	}
 	setHeader := func(name, value string) {
-		for i := range headers {
-			if headers[i].Name == name {
-				headers[i].Value = value
-				return
-			}
+		if i := find(name); i >= 0 {
+			headers[i].Value = value
+			return
 		}
 		headers = append(headers, HeaderPair{Name: name, Value: value})
 	}
-	getHeader := func(name string) (string, bool) {
-		for _, h := range headers {
-			if h.Name == name {
-				return h.Value, true
-			}
-		}
-		return "", false
+
+	accept := spec.Accept
+	if accept == "" {
+		accept = "application/json"
 	}
+	setHeader("Accept", accept)
 
-	setHeader("Accept", "application/json")
-	effectiveQueryParams := slices.Clone(spec.QueryParams)
-
-	// Inject auth from the first satisfied security requirement.
-outer:
-	for _, requirement := range spec.OperationSecurity {
-		for schemeName := range requirement {
-			scheme, hasScheme := spec.SecuritySchemes[schemeName]
-			credential, hasCred := spec.AuthCredentials[schemeName]
-			if !hasScheme || !hasCred || credential == "" {
-				continue
-			}
-
-			switch {
-			case scheme.Type == "http":
-				isBasic := strings.EqualFold(scheme.Scheme, "basic")
-				value := credential
-				if isBasic {
-					value = base64.StdEncoding.EncodeToString([]byte(credential))
-				}
-				kind := "Bearer"
-				if isBasic {
-					kind = "Basic"
-				}
-				setHeader("Authorization", kind+" "+value)
-			case scheme.Type == "apiKey" && scheme.In == "header" && scheme.Name != "":
-				setHeader(scheme.Name, credential)
-			case scheme.Type == "apiKey" && scheme.In == "query" && scheme.Name != "":
-				effectiveQueryParams = append(effectiveQueryParams, storage.KeyValuePair{
-					ID: scheme.Name, Key: scheme.Name, Value: credential, Enabled: true,
-				})
-			}
-			break outer
-		}
+	auth := collectAuth(spec)
+	for _, h := range auth.headers {
+		setHeader(h.Name, h.Value)
 	}
-
 	for _, h := range spec.HeaderParams {
 		if h.Enabled && h.Key != "" {
 			setHeader(h.Key, h.Value)
 		}
 	}
 
-	if spec.Body != "" {
-		if _, ok := getHeader("Content-Type"); !ok {
-			contentType := spec.ContentType
-			if contentType == "" {
-				contentType = "application/json"
-			}
-			setHeader("Content-Type", contentType)
+	var cookies []string
+	for _, c := range slices.Concat(auth.cookies, spec.CookieParams) {
+		if c.Enabled && c.Key != "" {
+			cookies = append(cookies, c.Key+"="+c.Value)
 		}
 	}
+	if len(cookies) > 0 {
+		if i := find("Cookie"); i >= 0 && headers[i].Value != "" {
+			cookies = append([]string{headers[i].Value}, cookies...)
+		}
+		setHeader("Cookie", strings.Join(cookies, "; "))
+	}
 
-	url, err := BuildRequestURL(spec.BaseURL, spec.Path, effectiveQueryParams)
+	url, err := BuildRequestURL(spec.BaseURL, spec.Path, slices.Concat(spec.QueryParams, auth.query))
 	if err != nil {
 		return BuiltRequest{}, err
 	}
 
-	body := ""
 	method := strings.ToUpper(spec.Method)
-	if spec.Body != "" && (method == "POST" || method == "PUT" || method == "PATCH") {
-		body = spec.Body
+	var body encodedBody
+	if spec.Body != "" && AllowsBody(method) {
+		contentType := spec.ContentType
+		if contentType == "" {
+			contentType = "application/json"
+		}
+		if body, err = encodeBody(contentType, spec.Body); err != nil {
+			return BuiltRequest{}, err
+		}
+		// A multipart header must carry the generated boundary, so it can't
+		// be overridden by hand.
+		if contentType == bodyformat.Multipart || find("Content-Type") < 0 {
+			setHeader("Content-Type", body.contentType)
+		}
 	}
 
+	curlHeaders := headers
+	if spec.ContentType == bodyformat.Multipart {
+		// curl generates its own boundary.
+		curlHeaders = slices.DeleteFunc(slices.Clone(headers), func(h HeaderPair) bool { return strings.EqualFold(h.Name, "Content-Type") })
+	}
 	return BuiltRequest{
-		URL:     url,
-		Method:  method,
-		Headers: headers,
-		Body:    body,
-		Curl:    GenerateCurl(method, url, headers, body),
+		URL:         url,
+		Method:      method,
+		Headers:     headers,
+		Body:        body.payload,
+		BodyDisplay: body.display,
+		Curl:        curlCommand(method, url, curlHeaders, body.curl),
 	}, nil
 }

@@ -39,7 +39,7 @@ func (m Model) selectedItem() *FlatListItem {
 func (m Model) handleLeftPanelKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "j", "down":
-		m.LeftIndex = min(m.safeLeftIndex()+1, len(m.FlatList)-1)
+		m.LeftIndex = max(min(m.safeLeftIndex()+1, len(m.FlatList)-1), 0)
 		m.RightScroll = 0
 		m.ResponseTab = 0
 		return m, nil
@@ -65,12 +65,12 @@ func (m Model) handleLeftPanelKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "c":
 		m.ExpandedTags = make(map[string]bool)
-		m.FlatList = buildFlatList(m.AllTags, m.EndpointsByTag, m.SavedRequestsByTag, m.ExpandedTags)
+		m = m.rebuildFlatList()
 		m.LeftIndex = 0
 		return m, nil
 	case "x":
 		m.ExpandedTags = allExpanded(m.AllTags)
-		m.FlatList = buildFlatList(m.AllTags, m.EndpointsByTag, m.SavedRequestsByTag, m.ExpandedTags)
+		m = m.rebuildFlatList()
 		return m, nil
 	}
 	return m, nil
@@ -81,7 +81,7 @@ func (m *Model) toggleTag(tagName string) {
 	maps.Copy(next, m.ExpandedTags)
 	next[tagName] = !next[tagName]
 	m.ExpandedTags = next
-	m.FlatList = buildFlatList(m.AllTags, m.EndpointsByTag, m.SavedRequestsByTag, m.ExpandedTags)
+	*m = m.rebuildFlatList()
 }
 
 func allExpanded(tags []string) map[string]bool {
@@ -120,6 +120,13 @@ func (m Model) renderLeftPanel(height, width int) string {
 	if m.Spec != nil {
 		titleText = boldStyle.Render(truncate(m.Spec.Spec.Info.Title, inner))
 	}
+	switch {
+	case m.Search.Typing:
+		titleText, suffix = m.Search.Input.View(), ""
+	case m.Search.Query != "":
+		titleText, suffix = truncate(cyanStyle.Render("/ "+m.Search.Query), max(inner-10, 4)), dimStyle.Render("Esc:clear")
+	}
+	titleText = truncate(titleText, inner)
 	gap := max(inner-lipgloss.Width(titleText)-lipgloss.Width(suffix), 0)
 	titleLine := " " + titleText + strings.Repeat(" ", gap) + suffix + " "
 	titleRule := dimStyle.Render(strings.Repeat("─", boxInner))
@@ -143,6 +150,9 @@ func (m Model) renderLeftPanel(height, width int) string {
 	var lines []string
 	for i := startIndex; i < end; i++ {
 		lines = append(lines, m.renderListRow(m.FlatList[i], i == selected, inner))
+	}
+	if len(m.FlatList) == 0 && m.Search.Query != "" {
+		lines = append(lines, dimStyle.Render("no matches"))
 	}
 	for len(lines) < visibleHeight {
 		lines = append(lines, "")

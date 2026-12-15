@@ -6,20 +6,6 @@ import (
 	"github.com/valVK/tuiagger/internal/openapi"
 )
 
-func TestSelectedSchemaLooksUpExplicitContentType(t *testing.T) {
-	xmlSchema := &openapi.Schema{Type: []string{"string"}}
-	content := map[string]openapi.MediaType{
-		"application/json": {Schema: &openapi.Schema{Type: []string{"object"}}},
-		"application/xml":  {Schema: xmlSchema},
-	}
-	if got := selectedSchema(content, "application/xml"); got != xmlSchema {
-		t.Errorf("expected the application/xml schema, got %+v", got)
-	}
-	if got := selectedSchema(content, "text/plain"); got != nil {
-		t.Errorf("expected nil for an undeclared content type, got %+v", got)
-	}
-}
-
 func TestScaffoldForFakeVsPlaceholder(t *testing.T) {
 	content := map[string]openapi.MediaType{
 		"application/json": {Schema: &openapi.Schema{
@@ -41,7 +27,7 @@ func TestScaffoldForEmptyWithoutASchema(t *testing.T) {
 	}
 }
 
-func TestSortedContentTypesFiltersUnsupportedAndSorts(t *testing.T) {
+func TestSortedContentTypesPutsJSONFirstAndFilesLast(t *testing.T) {
 	content := map[string]openapi.MediaType{
 		"application/json":                  {},
 		"application/xml":                   {},
@@ -50,7 +36,7 @@ func TestSortedContentTypesFiltersUnsupportedAndSorts(t *testing.T) {
 		"application/octet-stream":          {},
 	}
 	got := sortedContentTypes(content)
-	want := []string{"application/json", "application/x-www-form-urlencoded", "application/xml"}
+	want := []string{"application/json", "application/x-www-form-urlencoded", "application/xml", "multipart/form-data", "application/octet-stream"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
