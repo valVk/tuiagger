@@ -19,6 +19,12 @@ A terminal-based UI for viewing and interacting with OpenAPI/Swagger documentati
 - **Environments** — named variable sets (`dev`, `staging`, `prod`) with `{{variable}}` interpolation
 - **Faker interpolation** — generate realistic test data with `{{faker.internet.email()}}` syntax
 - **Auth support** — configure Bearer token, Basic auth, or API key in the info panel
+- **Captures and scripts** — store response values in variables with one key, or run Postman-compatible `pm.*` scripts before and after a request
+- **Import** — OpenAPI specs by URL, Postman collections and environments, curl commands
+- **Headless runs** — `tuiagger run` executes saved requests and their tests, for CI
+- **History** — the last 100 requests, reopenable in the builder
+- **Connection settings** — timeout, proxy, custom CA, client certificate, redirects
+- **Spec problems** — duplicate operation ids, undeclared path parameters and similar mistakes are listed
 - **Server switching** — select from servers defined in the spec
 - **Visual response selection** — enter visual mode to select and yank response body lines
 - **Curl generation** — every executed request shows its equivalent curl command in its own colored section, with a dedicated shortcut to yank it to the clipboard
@@ -67,6 +73,18 @@ tuiagger ./openapi.json
 # Load from a URL
 tuiagger https://petstore3.swagger.io/api/v3/openapi.json
 
+# Save a spec as a collection
+tuiagger import PetStore https://petstore3.swagger.io/api/v3/openapi.json
+
+# Create an empty collection
+tuiagger init MyAPI
+
+# Run saved requests whose name, tag or path contains "login"
+tuiagger run MyAPI login --env staging
+
+# List problems in a spec
+tuiagger validate ./openapi.json
+
 # List saved collections
 tuiagger --list
 
@@ -79,15 +97,48 @@ tuiagger --version
 Collections are directories under `~/.tuiagger/<name>/` containing an OpenAPI spec file.
 
 ```bash
-# Create a collection
-mkdir -p ~/.tuiagger/MyAPI
-cp openapi.json ~/.tuiagger/MyAPI/
+# Create a collection from a URL or file
+tuiagger import MyAPI https://example.com/openapi.json
 
 # Open it
 tuiagger MyAPI
 ```
 
-Saved manual requests, try-it-out overrides, and auth/environment config are stored per-collection as JSON files alongside the spec (writes are atomic — write-to-`.tmp`-then-rename — so a killed process mid-write can't corrupt them).
+The spec is kept locally, so the collection opens offline. `Ctrl+R` downloads it again. To replace it by hand, import again with `--force`: saved requests, auth and environments stay, and the old spec is kept as `*.bak`.
+
+Saved manual requests, try-it-out overrides, history, settings, and auth/environment config are stored per-collection as JSON files alongside the spec (writes are atomic — write-to-`.tmp`-then-rename — so a killed process mid-write can't corrupt them).
+
+### Postman
+
+```bash
+tuiagger import Shop ./Shop.postman_collection.json
+tuiagger import Shop ./staging.postman_environment.json
+```
+
+Folders become tags, collection variables an environment. Importing into an existing collection adds the requests to it. Files to upload have to be chosen again: the import never picks files from your disk. OAuth 1, Digest, Hawk and AWS signatures are not supported.
+
+### Captures
+
+Put the cursor on a value of a JSON response (`J` / `K`), press `=` and name a variable. The value is stored in the active environment now and after every following run of that request, so a login request can feed `{{token}}` to all others. An empty name removes the rule.
+
+### Scripts
+
+`<` edits a request's pre-request script and `>` its post-response script in `$EDITOR`:
+
+```js
+// pre-request
+pm.request.headers.upsert({ key: 'X-Timestamp', value: Date.now() });
+
+// post-response
+pm.test('is created', () => pm.response.to.have.status(201));
+pm.environment.set('orderId', pm.response.json().id);
+```
+
+Supported: `pm.environment`, `pm.variables`, `pm.request`, `pm.response`, `pm.test`, `pm.expect` and `console.log`. `pm.sendRequest` and `require` are not. Scripts can't access files or the network and are stopped after 2 seconds.
+
+### Headless runs
+
+`tuiagger run <collection> [filter] [--env <name>] [--bail]` runs the saved requests in order. Variables set on the way are passed on but not saved. The exit code is 1 if a request fails, a test fails, or a request without tests returns status 400 or higher.
 
 ### Relative server URLs
 
@@ -106,8 +157,10 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | Key | Action |
 |-----|--------|
 | `q` | Quit |
-| `Ctrl+R` | Reload spec |
-| `i` | Open info panel (servers / auth / environments) |
+| `Ctrl+R` | Reload spec; imported collections are updated from their source |
+| `i` | Open info panel (servers / auth / environments / settings / spec problems) |
+| `H` | History of executed requests |
+| `Esc` | Cancel a running request |
 | `S` | Browse component schemas |
 | `[` | Toggle left panel width |
 | `?` | Toggle help cheatsheet |
@@ -142,8 +195,11 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `m` | Open manual request builder |
 | `E` | Edit selected saved request |
 | `D` | Delete selected saved request |
+| `P` | New request from the curl command in the clipboard |
 | `\` | Toggle request / response tab |
 | `/` | Cycle response status tabs |
+| `A` | Cycle the response content type sent as `Accept` (also in try-it-out) |
+| `<` / `>` | Edit the pre-request / post-response script (also in try-it-out and the builder) |
 
 ### Try It Out
 
@@ -181,7 +237,11 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 | `g` / `G` | Jump to top / bottom |
 | `v` | Toggle visual selection mode |
 | `y` | Yank selection (or full body) to clipboard |
+| `F` | Find text; a query starting with `.` or `$` is a JSON path that filters the body |
+| `n` / `N` | Next / previous match |
+| `=` | Store the value under the cursor in a variable |
 | `C` | Yank the generated curl command to clipboard |
+| `$` | Write the curl command for sh / PowerShell / cmd |
 | `w` | Save the raw body to a file |
 | `Esc` | Cancel visual mode |
 
@@ -189,7 +249,7 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 
 | Key | Action |
 |-----|--------|
-| `Tab` | Switch section (Servers / Auth / Environments) |
+| `Tab` | Switch section (Servers / Auth / Environments / Settings / Spec problems) |
 | `j` / `k` | Navigate items |
 | `Enter` | Select server / edit credential / activate environment |
 | `o` | Get an OAuth token (OAuth2 / OpenID Connect schemes) |
@@ -211,6 +271,8 @@ Press `?` inside tuiagger to open the full interactive cheatsheet — it always 
 |-----|--------|
 | `p` | Edit path |
 | `m` | Cycle HTTP method |
+| `a` | Edit this request's auth |
+| `P` | Replace the draft with the curl command in the clipboard |
 | `e` | Execute request |
 | `s` | Save request (opens name/tag dialog) |
 | `d` | Delete request (only while editing a saved request via `E`) |
@@ -376,6 +438,7 @@ Run `task` with no arguments to list every available task (build, run, test, vet
 - [Lipgloss](https://github.com/charmbracelet/lipgloss) — terminal styling
 - [Bubbles](https://github.com/charmbracelet/bubbles) — text input / textarea components
 - [pb33f/libopenapi](https://github.com/pb33f/libopenapi) — OpenAPI 3.0.x/3.1.x parsing
+- [goja](https://github.com/dop251/goja) — JavaScript engine for scripts
 - [gofakeit](https://github.com/brianvoe/gofakeit) — test data generation
 - Go
 

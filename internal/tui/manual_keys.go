@@ -17,6 +17,10 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleSaveDialogKey(msg)
 	}
 
+	if m.Manual.AuthForm.Active {
+		return m.handleAuthFormKey(msg)
+	}
+
 	key := msg.String()
 	headerParams, params := splitCustomParams(m.Manual.Params)
 
@@ -82,6 +86,12 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleManualParamEditKey(msg, headerParams, params)
 	}
 
+	next, cmd, handled := m.handleViewerKey(key)
+	if handled {
+		return next, cmd
+	}
+	m = next
+
 	// Top-level actions work regardless of focus, matching
 	// useManualPanelKeyboard.ts's 'm'/'p' bindings and useAppKeyboard.ts's
 	// 'e'/'s'/'d'/Esc handlers for manual mode.
@@ -101,16 +111,23 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.Manual.Path == "" {
 			return m, nil
 		}
-		cmd := m.manualExecuteCmd()
-		m.Loading = true
-		return m, cmd
+		return m.manualExecute()
+	case "a":
+		m.Manual.AuthForm = newAuthForm(m.Manual.Auth, authSchemeNames(m.Spec))
+		return m, nil
+	case "P":
+		return m, pasteCurlCmd
+	case "<", ">":
+		return m, m.editScriptCmd(key)
 	case "s":
 		m.Manual.ShowSaveDialog = true
 		m.Manual.SaveDialog = newSaveDialogState(m.AllTags, m.Manual.EditingRequest)
 		return m, nil
 	case "d":
 		if m.Manual.EditingRequest != nil && m.Store != nil {
-			m.Store.DeleteSavedRequest(m.Manual.EditingRequest.ID)
+			if _, err := m.Store.DeleteSavedRequest(m.Manual.EditingRequest.ID); err != nil {
+				return m.reportSave(err), nil
+			}
 			return m.exitManual().refreshSavedRequests(), nil
 		}
 		return m, nil

@@ -112,7 +112,7 @@ func TestOnlyActiveResponseTabGetsStatusColor(t *testing.T) {
 	if len(item.Endpoint.Operation.Responses) < 2 {
 		t.Skip("endpoint doesn't have multiple response codes")
 	}
-	out := strings.Join(renderResponseTabs(item.Endpoint.Operation, 0, true), "\n")
+	out := strings.Join(renderResponseTabs(item.Endpoint.Operation, 0, true, ""), "\n")
 	// The active tab (first, since activeTab=0) is bold+reverse+colored in
 	// one combined SGR sequence; inactive tabs render with no escape codes
 	// at all (TS: color only when isTab — replicated exactly).

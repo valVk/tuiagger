@@ -37,7 +37,7 @@ func buildFlatList(allTags []string, endpointsByTag map[string][]openapi.ParsedE
 			ep := endpointsByTag[tag][i]
 			items = append(items, FlatListItem{
 				Type:     ItemEndpoint,
-				ID:       "endpoint-" + string(ep.Method) + "-" + ep.Path,
+				ID:       endpointItemID(&ep),
 				TagName:  tag,
 				Endpoint: &ep,
 			})
@@ -46,7 +46,7 @@ func buildFlatList(allTags []string, endpointsByTag map[string][]openapi.ParsedE
 			sr := savedRequestsByTag[tag][i]
 			items = append(items, FlatListItem{
 				Type:         ItemSavedRequest,
-				ID:           "saved-" + sr.ID,
+				ID:           savedItemID(&sr),
 				TagName:      tag,
 				SavedRequest: &sr,
 			})
@@ -54,3 +54,9 @@ func buildFlatList(allTags []string, endpointsByTag map[string][]openapi.ParsedE
 	}
 	return items
 }
+
+func endpointItemID(ep *openapi.ParsedEndpoint) string {
+	return "endpoint-" + string(ep.Method) + "-" + ep.Path
+}
+
+func savedItemID(sr *storage.SavedRequest) string { return "saved-" + sr.ID }

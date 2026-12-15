@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -27,6 +29,11 @@ const (
 // SubView (not "View") to avoid colliding with this type's own View
 // render method.
 type environmentsPanelState struct {
+	// Envs is what the panel shows. Keys act on its names, not on positions
+	// in the file, which another tuiagger may have changed since.
+	Envs   storage.EnvironmentsStore
+	Status string // why the last change was not saved
+
 	Cursor  int // which environment row is selected in the list sub-view
 	SubView envView
 
@@ -50,38 +57,47 @@ func newEnvironmentsPanelState() environmentsPanelState {
 	}
 }
 
-type envEntry struct {
-	Name      string
-	Variables map[string]string
+// reload shows the stored environments, keeping the selected one selected.
+func (e environmentsPanelState) reload(store *storage.Store) environmentsPanelState {
+	if store == nil {
+		return e
+	}
+	name := e.selected().Name
+	e.Envs = store.LoadEnvironments()
+	if i := slices.IndexFunc(e.Envs.Environments, func(env storage.Environment) bool { return env.Name == name }); i >= 0 {
+		e.Cursor = i
+		return e
+	}
+	e.Cursor = max(min(e.Cursor, len(e.Envs.Environments)-1), 0)
+	e.SubView, e.InsertingVar = envViewList, false
+	return e
 }
 
-func loadEnvEntries(store *storage.Store) []envEntry {
-	if store == nil {
-		return nil
+// selected returns the environment under the cursor, or an unnamed one.
+func (e environmentsPanelState) selected() storage.Environment {
+	if e.Cursor >= len(e.Envs.Environments) {
+		return storage.Environment{}
 	}
-	s := store.LoadEnvironments()
-	out := make([]envEntry, len(s.Environments))
-	for i, e := range s.Environments {
-		out[i] = envEntry{e.Name, e.Variables}
-	}
-	return out
+	return e.Envs.Environments[e.Cursor]
 }
 
-func activeEnvIndex(store *storage.Store) int {
-	if store == nil {
-		return -1
+// saved reports a change's outcome and shows the result.
+func (e environmentsPanelState) saved(err error, store *storage.Store) environmentsPanelState {
+	if err != nil {
+		e.Status = err.Error()
 	}
-	return store.LoadEnvironments().ActiveIndex
+	return e.reload(store)
 }
 
 // UpdateListKey matches useEnvironmentsKeyboard.ts's list-view branch
 // (envView === 'list').
 func (e environmentsPanelState) UpdateListKey(key string, store *storage.Store) environmentsPanelState {
+	e.Status = ""
 	if e.SubView == envViewEdit {
 		return e.updateEditNavKey(key, store)
 	}
 
-	envs := loadEnvEntries(store)
+	envs := e.Envs.Environments
 	switch key {
 	case "j", "down":
 		e.Cursor = min(e.Cursor+1, max(len(envs)-1, 0))
@@ -89,7 +105,7 @@ func (e environmentsPanelState) UpdateListKey(key string, store *storage.Store) 
 		e.Cursor = max(e.Cursor-1, 0)
 	case "enter":
 		if len(envs) > 0 && store != nil {
-			store.SetActiveEnvironment(e.Cursor)
+			return e.saved(store.SetActiveEnvironment(e.selected().Name), store)
 		}
 	case "e":
 		if len(envs) > 0 {
@@ -102,25 +118,31 @@ func (e environmentsPanelState) UpdateListKey(key string, store *storage.Store) 
 		e.NewNameInput.Focus()
 	case "x":
 		if len(envs) > 0 && store != nil {
-			store.DeleteEnvironment(e.Cursor)
+			name := e.selected().Name
 			e.Cursor = max(0, e.Cursor-1)
+			return e.saved(store.DeleteEnvironment(name), store)
 		}
 	}
-	return e
+	return e.reload(store)
 }
 
 func (e environmentsPanelState) UpdateNewNameKey(msg tea.KeyMsg, store *storage.Store) (environmentsPanelState, tea.Cmd) {
 	switch msg.String() {
 	case "enter":
 		name := strings.TrimSpace(e.NewNameInput.Value())
+		e.Status = ""
 		if name != "" && store != nil {
-			store.AddEnvironment(name)
-			e.Cursor = len(loadEnvEntries(store)) - 1
+			if err := store.AddEnvironment(name); err != nil {
+				return e.saved(err, store), nil
+			}
+			e = e.reload(store)
+			e.Cursor = len(e.Envs.Environments) - 1
 		}
 		e.AddingEnv = false
 		return e, nil
 	case "esc":
 		e.AddingEnv = false
+		e.Status = ""
 		return e, nil
 	}
 	var cmd tea.Cmd
@@ -137,12 +159,8 @@ func (e environmentsPanelState) UpdateNewNameKey(msg tea.KeyMsg, store *storage.
 // to list" as the intended shortcut, so it's implemented here rather than
 // left dead.
 func (e environmentsPanelState) updateEditNavKey(key string, store *storage.Store) environmentsPanelState {
-	envs := loadEnvEntries(store)
-	if e.Cursor >= len(envs) {
-		e.SubView = envViewList
-		return e
-	}
-	varCount := len(envs[e.Cursor].Variables)
+	vars := e.selected().Variables
+	varCount := len(vars)
 	totalRows := varCount + 1 // + add-new row
 
 	switch key {
@@ -153,13 +171,13 @@ func (e environmentsPanelState) updateEditNavKey(key string, store *storage.Stor
 	case "k", "up":
 		e.VarCursor = max(e.VarCursor-1, 0)
 	case "i":
-		keys := sortedVarKeys(envs[e.Cursor].Variables)
+		keys := sortedVarKeys(vars)
 		if e.VarCursor < len(keys) {
 			k := keys[e.VarCursor]
 			e.EditingKey = k
 			e.IsNewVar = false
 			e.KeyInput.SetValue(k)
-			e.ValueInput.SetValue(envs[e.Cursor].Variables[k])
+			e.ValueInput.SetValue(vars[k])
 		} else {
 			e.EditingKey = ""
 			e.IsNewVar = true
@@ -170,14 +188,16 @@ func (e environmentsPanelState) updateEditNavKey(key string, store *storage.Stor
 		e.InsertingVar = true
 		e.KeyInput.Focus()
 		e.ValueInput.Blur()
+		return e
 	case "x":
-		keys := sortedVarKeys(envs[e.Cursor].Variables)
+		keys := sortedVarKeys(vars)
 		if e.VarCursor < len(keys) && store != nil {
-			store.DeleteEnvironmentVariable(e.Cursor, keys[e.VarCursor])
+			key := keys[e.VarCursor]
 			e.VarCursor = max(0, e.VarCursor-1)
+			return e.saved(store.DeleteEnvironmentVariable(e.selected().Name, key), store)
 		}
 	}
-	return e
+	return e.reload(store)
 }
 
 func (e environmentsPanelState) UpdateVarEditKey(msg tea.KeyMsg, store *storage.Store) (environmentsPanelState, tea.Cmd) {
@@ -195,14 +215,18 @@ func (e environmentsPanelState) UpdateVarEditKey(msg tea.KeyMsg, store *storage.
 		return e, nil
 	case "esc":
 		e.InsertingVar = false
+		e.Status = ""
 		return e, nil
 	case "enter":
 		key := strings.TrimSpace(e.KeyInput.Value())
+		e.Status = ""
 		if key != "" && store != nil {
-			store.SetEnvironmentVariable(e.Cursor, key, e.ValueInput.Value())
+			if err := store.SetEnvironmentVariable(e.selected().Name, key, e.ValueInput.Value()); err != nil {
+				return e.saved(err, store), nil
+			}
 		}
 		e.InsertingVar = false
-		return e, nil
+		return e.reload(store), nil
 	}
 
 	var cmd tea.Cmd
@@ -223,7 +247,7 @@ func sortedVarKeys(vars map[string]string) []string {
 	return keys
 }
 
-func (e environmentsPanelState) View(store *storage.Store, active bool, width int) []string {
+func (e environmentsPanelState) View(active bool, width int) []string {
 	title := boldStyle.Render("ENVIRONMENTS")
 	if active {
 		hint := "Tab: switch  j/k: move  Enter: activate  e: edit  n: new  x: del"
@@ -234,15 +258,17 @@ func (e environmentsPanelState) View(store *storage.Store, active bool, width in
 	}
 	lines := []string{title, dimStyle.Render(strings.Repeat("─", width))}
 
-	if active && e.SubView == envViewEdit {
-		return append(lines, e.viewVarTable(store)...)
+	if e.Status != "" {
+		lines = append(lines, yellowStyle.Render("  "+e.Status))
 	}
-	return append(lines, e.viewList(store, active)...)
+	if active && e.SubView == envViewEdit {
+		return append(lines, e.viewVarTable()...)
+	}
+	return append(lines, e.viewList(active)...)
 }
 
-func (e environmentsPanelState) viewList(store *storage.Store, active bool) []string {
-	envs := loadEnvEntries(store)
-	activeIdx := activeEnvIndex(store)
+func (e environmentsPanelState) viewList(active bool) []string {
+	envs, activeIdx := e.Envs.Environments, e.Envs.ActiveIndex
 	var lines []string
 	for i, entry := range envs {
 		cursor := "  "
@@ -271,12 +297,8 @@ func (e environmentsPanelState) viewList(store *storage.Store, active bool) []st
 	return lines
 }
 
-func (e environmentsPanelState) viewVarTable(store *storage.Store) []string {
-	envs := loadEnvEntries(store)
-	if e.Cursor >= len(envs) {
-		return nil
-	}
-	env := envs[e.Cursor]
+func (e environmentsPanelState) viewVarTable() []string {
+	env := e.selected()
 	keys := sortedVarKeys(env.Variables)
 
 	lines := []string{
@@ -297,7 +319,8 @@ func (e environmentsPanelState) viewVarTable(store *storage.Store) []string {
 		if isEditing && e.VarField == "key" {
 			name = e.KeyInput.View()
 		}
-		value := env.Variables[k]
+		// Captured values come from servers.
+		value := strings.ReplaceAll(request.Printable(env.Variables[k]), "\n", " ")
 		if value == "" {
 			value = "-"
 		}

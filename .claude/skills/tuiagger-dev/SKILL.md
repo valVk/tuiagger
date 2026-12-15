@@ -55,8 +55,7 @@ through a content-type list, used by both `tryit_keys.go`'s and
 accounting state machine, used by `tryit_render.go` and
 `manual_render.go`), and `internal/bodyformat` (`Encode`/`WireEncode`:
 JSON/form-urlencoded/XML body serialization, used by `tryit_state.go`,
-`tryit_execute.go`, and — via `execute.go`'s shared `buildRequestSpec` —
-`manual_execute.go`) are the established examples. Each is a small,
+and `internal/runner`, which sends the requests of both modes) are the established examples. Each is a small,
 dependency-light interface both modes call as an adapter over their own
 data (a schema-derived list vs. a fixed one; a scaffolded placeholder vs.
 a hand-typed body) — extract when the *duplicated logic* is identical and
@@ -94,7 +93,7 @@ inventing a different one per case.
 4. **Async work (HTTP execution, file I/O) is always a `tea.Cmd`.** Never
    block inside `Update`. Pattern: `Update` returns a `tea.Cmd` closure that
    does the work and returns a result `tea.Msg`; a later `Update` call
-   handles that message. `buildRequestSpec` (`execute.go`) is the shared
+   handles that message. `runner.Run`, started by `Model.start` (`execute.go`), is the shared
    baseURL/env/collector/`request.Spec` construction both try-it-out's and
    the manual builder's execute `tea.Cmd`s call into — extend that, don't
    re-derive it a third time.
@@ -138,7 +137,9 @@ inventing a different one per case.
 
 9. **Persistence keeps the atomic-write discipline** (write to `.tmp` then
    rename) for every stored file — overrides, saved requests, auth,
-   environments.
+   environments, history, settings. Change them only through
+   `storage.update`, which holds the lock shared with other processes for
+   the whole load-change-write, and show the returned error.
 
 10. **Write the `Update` unit test before wiring the real `tea.Program`.**
     Since `Update` is a pure function, test it directly:

@@ -17,12 +17,12 @@ type authParts struct {
 	query   []storage.KeyValuePair
 }
 
-// collectAuth picks a security requirement and applies all of its schemes.
-// Requirements are alternatives; the schemes inside one are needed together.
+// ChosenSchemes names the security schemes whose credentials a request gets,
+// sorted. Requirements are alternatives; the schemes inside one are needed together.
 // The first fully satisfied requirement wins. If none is, the first one with
 // any credential is applied as far as possible, so the server's answer shows
 // what's missing.
-func collectAuth(spec Spec) authParts {
+func ChosenSchemes(spec Spec) []string {
 	hasCredential := func(name string) bool {
 		_, known := spec.SecuritySchemes[name]
 		return known && spec.AuthCredentials[name] != ""
@@ -48,11 +48,14 @@ func collectAuth(spec Spec) authParts {
 		chosen = partial
 	}
 
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(chosen)), func(name string) bool { return !hasCredential(name) })
+}
+
+// collectAuth applies the credentials of the chosen schemes.
+func collectAuth(spec Spec) authParts {
 	var out authParts
-	for _, name := range slices.Sorted(maps.Keys(chosen)) {
-		if hasCredential(name) {
-			out.apply(spec.SecuritySchemes[name], spec.AuthCredentials[name])
-		}
+	for _, name := range ChosenSchemes(spec) {
+		out.apply(spec.SecuritySchemes[name], spec.AuthCredentials[name])
 	}
 	return out
 }

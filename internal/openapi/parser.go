@@ -1,6 +1,8 @@
 package openapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/pb33f/libopenapi"
 	"github.com/pb33f/libopenapi/datamodel"
+	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 )
 
 // ParsedEndpoint is one operation extracted from a spec's paths.
@@ -33,16 +36,27 @@ type ParsedSpec struct {
 	Spec      *Spec
 	Endpoints []ParsedEndpoint
 	Tags      []string
+	// Problems are mistakes in the spec that didn't keep it from loading.
+	Problems []string
 }
 
 // ParseOpenAPISpec loads a spec from a local file path or an http(s) URL and
 // converts it into the plain, resolved Spec representation.
 func ParseOpenAPISpec(source string) (*ParsedSpec, error) {
-	data, err := loadSource(source)
+	data, err := Load(source)
 	if err != nil {
 		return nil, err
 	}
+	return Parse(data, source)
+}
 
+// Parse converts the spec in data. source is where it came from: relative
+// server URLs and $refs are resolved against it.
+func Parse(data []byte, source string) (*ParsedSpec, error) {
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("<")) {
+		return nil, fmt.Errorf("%s is a web page, not an OpenAPI spec; use the URL of the JSON or YAML file", source)
+	}
+	var err error
 	if isSwagger2(data) {
 		if data, err = convertSwagger2(data, source); err != nil {
 			return nil, fmt.Errorf("convert Swagger 2.0 spec %s: %w", source, err)
@@ -55,16 +69,57 @@ func ParseOpenAPISpec(source string) (*ParsedSpec, error) {
 	}
 
 	model, buildErr := doc.BuildV3Model()
-	if buildErr != nil {
+	if model == nil {
 		return nil, fmt.Errorf("build model for %s: %w", source, buildErr)
 	}
 
-	spec := convertDocument(&model.Model)
+	spec, err := convertTolerant(&model.Model, buildErr)
+	if err != nil {
+		return nil, fmt.Errorf("build model for %s: %w", source, err)
+	}
 	resolveServerURLs(spec, source)
 	endpoints := ExtractEndpoints(spec)
-	tags := ExtractTags(spec, endpoints)
+	parsed := &ParsedSpec{Spec: spec, Endpoints: endpoints, Tags: ExtractTags(spec, endpoints)}
+	if buildErr == nil {
+		parsed.Problems = Lint(spec)
+		return parsed, nil
+	}
+	// The affected parts are missing from spec, so linting it would report
+	// them a second time, as something else.
+	for line := range strings.SplitSeq(buildErr.Error(), "\n") {
+		parsed.Problems = append(parsed.Problems, line)
+	}
+	return parsed, nil
+}
 
-	return &ParsedSpec{Spec: spec, Endpoints: endpoints, Tags: tags}, nil
+// convertTolerant converts a model that may be incomplete because of
+// buildErr. The model's accessors aren't safe in that case, so a failure to
+// walk it is reported as buildErr.
+func convertTolerant(doc *v3.Document, buildErr error) (spec *Spec, err error) {
+	if buildErr != nil {
+		defer func() {
+			if recover() != nil {
+				spec, err = nil, buildErr
+			}
+		}()
+	}
+	return convertDocument(doc), nil
+}
+
+// Minimal is an OpenAPI document without operations, to hold saved requests
+// or to start a spec from.
+func Minimal(title, version, server string) []byte {
+	doc := struct {
+		OpenAPI string              `json:"openapi"`
+		Info    map[string]string   `json:"info"`
+		Servers []map[string]string `json:"servers,omitempty"`
+		Paths   map[string]any      `json:"paths"`
+	}{OpenAPI: "3.0.3", Info: map[string]string{"title": title, "version": version}, Paths: map[string]any{}}
+	if server != "" {
+		doc.Servers = []map[string]string{{"url": server}}
+	}
+	data, _ := json.MarshalIndent(doc, "", "  ") // plain strings can't fail
+	return append(data, '\n')
 }
 
 func isRemote(source string) bool {
@@ -102,7 +157,8 @@ func documentConfig(source string, data []byte) *datamodel.DocumentConfiguration
 	return cfg
 }
 
-func loadSource(source string) ([]byte, error) {
+// Load reads a spec from a file or an http(s) URL.
+func Load(source string) ([]byte, error) {
 	if isRemote(source) {
 		client := &http.Client{Timeout: 30 * time.Second}
 		resp, err := client.Get(source)

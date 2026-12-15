@@ -59,7 +59,8 @@ func (m Model) handleRenameTagKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case renameTagCommitted:
 		newName := strings.TrimSpace(m.RenameTag.Input.Value())
 		if newName != "" && newName != m.RenameTag.TagName && m.Store != nil {
-			m.Store.RenameCustomTag(m.RenameTag.TagName, newName)
+			_, err := m.Store.RenameCustomTag(m.RenameTag.TagName, newName)
+			m = m.reportSave(err)
 		}
 		m.Mode = ModeBrowse
 		return m.refreshSavedRequests(), nil

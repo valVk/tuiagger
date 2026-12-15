@@ -136,8 +136,8 @@ components: {securitySchemes: {tok: {type: http, scheme: bearer}}}
 `)
 	m.Store.SetCredential("tok", "{{secret}}")
 	m.Store.AddEnvironment("dev")
-	m.Store.SetActiveEnvironment(0)
-	m.Store.SetEnvironmentVariable(0, "secret", "S3")
+	m.Store.SetActiveEnvironment("dev")
+	m.Store.SetEnvironmentVariable("dev", "secret", "S3")
 	m = step(m, "enter", "j")
 	m = press(m, runeKey('e'))
 	if auth != "" {
@@ -160,8 +160,8 @@ func TestBaseURLVariableHostsRelativeServer(t *testing.T) {
 		t.Errorf("expected a visible hint about baseUrl, got %q", m.Viewer.Response.Error)
 	}
 	m.Store.AddEnvironment("dev")
-	m.Store.SetActiveEnvironment(0)
-	m.Store.SetEnvironmentVariable(0, "baseUrl", srv.URL)
+	m.Store.SetActiveEnvironment("dev")
+	m.Store.SetEnvironmentVariable("dev", "baseUrl", srv.URL)
 	press(m, runeKey('e'))
 	if path != "/api/x" {
 		t.Errorf("got path %q", path)
@@ -205,7 +205,7 @@ func TestXMLBodyUsesSchemaRootName(t *testing.T) {
 }
 
 func TestTextHelpersRespectWideCharacters(t *testing.T) {
-	for _, l := range wrapLines("привет мир, это описание", 8) {
+	for _, l := range renderMarkdown("привет мир, это описание", 8) {
 		if plain := ansi.Strip(l); ansi.StringWidth(plain) > 8 || strings.ContainsRune(plain, '�') {
 			t.Errorf("bad line %q", plain)
 		}

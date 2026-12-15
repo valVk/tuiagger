@@ -2,59 +2,23 @@ package tui
 
 import (
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/valVK/tuiagger/internal/openapi"
-	"github.com/valVK/tuiagger/internal/request"
+	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
-// manualExecuteCmd builds and runs the in-progress manual draft, matching
-// App.tsx's handleManualExecuteFromState. No {{env}} interpolation yet —
-// consistent with executeWithOverride in tryit_execute.go, environments
-// aren't wired into the TUI until Phase 5.
-func (m Model) manualExecuteCmd() tea.Cmd {
-	manual := m.Manual
-	contentType := manualSelectedContentType(manual.ContentTypeTab)
-	return m.runRequestCmd(manual.Method, manual.Path, manual.Params, manual.Body, contentType)
+// manualExecute runs the in-progress manual draft, matching App.tsx's
+// handleManualExecuteFromState.
+func (m Model) manualExecute() (Model, tea.Cmd) {
+	name := ""
+	if m.Manual.EditingRequest != nil {
+		name = m.Manual.EditingRequest.Name
+	}
+	return m.start(manualOwner, runner.FromSaved(name, m.Manual.request(), m.Spec.Spec, m.SelectedServer, nil), nil)
 }
 
-// savedRequestExecuteCmd runs a persisted saved request directly from
+// savedRequestExecute runs a persisted saved request directly from
 // browse mode, matching App.tsx's executeCurrentEndpoint's savedRequest
 // branch (browse-mode 'e' quick-execute).
-func (m Model) savedRequestExecuteCmd(sr *storage.SavedRequest) tea.Cmd {
-	var params []storage.CustomParameter
-	for _, p := range sr.QueryParams {
-		params = append(params, storage.CustomParameter{ID: p.ID, Name: p.Key, Value: p.Value, In: "query", Enabled: p.Enabled})
-	}
-	for _, h := range sr.Headers {
-		params = append(params, storage.CustomParameter{ID: h.ID, Name: h.Key, Value: h.Value, In: "header", Enabled: h.Enabled})
-	}
-	contentType := manualSelectedContentType(indexOfContentType(sr.ContentType))
-	return m.runRequestCmd(sr.Method, sr.Path, params, sr.Body, contentType)
-}
-
-func (m Model) runRequestCmd(method, path string, params []storage.CustomParameter, body, contentType string) tea.Cmd {
-	specServers := m.Spec.Spec.Servers
-	selectedServer := m.SelectedServer
-	client := m.HTTPClient
-	store := m.Store
-	security := m.Spec.Spec.Security
-	var securitySchemes map[string]openapi.SecurityScheme
-	if m.Spec.Spec.Components != nil {
-		securitySchemes = m.Spec.Spec.Components.SecuritySchemes
-	}
-
-	if method == "" {
-		method = "GET"
-	}
-
-	return func() tea.Msg {
-		collector := &request.ParameterCollector{CustomParams: params}
-		spec := buildRequestSpec(specServers, selectedServer, store, collector, method, path, body, contentType, security, securitySchemes)
-
-		if client == nil {
-			return responseMsg{response: &request.Response{Error: "no HTTP client configured"}}
-		}
-		resp, curl := request.Execute(client, spec)
-		return responseMsg{response: resp, curl: curl}
-	}
+func (m Model) savedRequestExecute(sr *storage.SavedRequest) (Model, tea.Cmd) {
+	return m.start(savedItemID(sr), runner.FromSaved(sr.Name, sr.ManualRequestState, m.Spec.Spec, m.SelectedServer, nil), nil)
 }

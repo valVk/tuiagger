@@ -10,6 +10,9 @@ import (
 	"github.com/valVK/tuiagger/internal/openapi"
 )
 
+// schemaTextWidth fits next to the names on an 80-column terminal.
+const schemaTextWidth = 52
+
 // schemaBrowserState backs the 'S' overlay listing the spec's component
 // schemas: names on the left, the selected one's outline on the right.
 type schemaBrowserState struct {
@@ -108,9 +111,7 @@ func (s schemaBrowserState) outline() []string {
 	schema := s.Schemas[name]
 	lines := []string{boldStyle.Render(name)}
 	if schema != nil && schema.Description != "" {
-		for l := range strings.SplitSeq(openapi.HTMLToPlainText(schema.Description), "\n") {
-			lines = append(lines, dimStyle.Render(l))
-		}
+		lines = append(lines, renderMarkdown(schema.Description, schemaTextWidth)...)
 	}
 	lines = append(lines, "")
 	for l := range strings.SplitSeq(openapi.FormatSchema(schema, 0), "\n") {

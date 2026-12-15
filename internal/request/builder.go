@@ -47,6 +47,8 @@ type BuiltRequest struct {
 	// BodyDisplay is Body as readable text; Body may be binary.
 	BodyDisplay string
 	Curl        string
+	// CurlFor holds the curl command for every Shell.
+	CurlFor [shellCount]string
 }
 
 // Build assembles URL, headers, auth, body and a curl command.
@@ -123,12 +125,17 @@ func Build(spec Spec) (BuiltRequest, error) {
 		// curl generates its own boundary.
 		curlHeaders = slices.DeleteFunc(slices.Clone(headers), func(h HeaderPair) bool { return strings.EqualFold(h.Name, "Content-Type") })
 	}
+	var curl [shellCount]string
+	for shell := range shellCount {
+		curl[shell] = curlCommand(shell, method, url, curlHeaders, body.curl)
+	}
 	return BuiltRequest{
 		URL:         url,
 		Method:      method,
 		Headers:     headers,
 		Body:        body.payload,
 		BodyDisplay: body.display,
-		Curl:        curlCommand(method, url, curlHeaders, body.curl),
+		Curl:        curl[ShellPOSIX],
+		CurlFor:     curl,
 	}, nil
 }

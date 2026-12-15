@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/valVK/tuiagger/internal/openapi"
+	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -59,14 +60,17 @@ func (a authPanelState) UpdateNav(key string, names []string, store *storage.Sto
 
 // UpdateEdit matches useAuthKeyboard.ts's editingScheme branch: Esc/Enter
 // both commit and exit — there's no "cancel without saving", the TS
-// source treats the two identically.
+// source treats the two identically. If saving fails, only Esc exits.
 func (a authPanelState) UpdateEdit(msg tea.KeyMsg, store *storage.Store) (authPanelState, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "enter":
+		a.Status = ""
 		if store != nil {
-			store.SetCredential(a.Scheme, a.Input.Value())
+			if err := store.SetCredential(a.Scheme, a.Input.Value()); err != nil {
+				a.Status = err.Error()
+			}
 		}
-		a.Editing = false
+		a.Editing = a.Status != "" && msg.String() == "enter"
 		return a, nil
 	}
 	var cmd tea.Cmd
@@ -190,7 +194,7 @@ func (m Model) handleOAuthFormKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.Info.Auth.Status = err.Error()
 				return m, nil
 			}
-			envVars, _ = loadEnvAndAuth(m.Store)
+			envVars = runner.ActiveEnvironment(m.Store).Vars
 		}
 		m.Info.Auth.Form = oauthFormState{}
 		if m.HTTPClient == nil {

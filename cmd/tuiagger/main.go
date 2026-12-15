@@ -2,15 +2,16 @@
 package main
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"slices"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/openapi"
+	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
 	"github.com/valVK/tuiagger/internal/tui"
 )
@@ -26,10 +27,21 @@ Usage:
   tuiagger <collection>           Load from ~/.tuiagger/<collection>/
   tuiagger <spec-path-or-url>     Load from file path or URL
 
+  tuiagger import <name> <file-or-url> [--force]
+      Save a spec as a collection; Ctrl+r then updates it from there.
+      Also takes Postman collection and environment exports.
+  tuiagger init <name>            Create an empty collection
+  tuiagger run <collection> [filter] [--env <name>] [--bail]
+      Run the saved requests whose name, tag or path contains filter.
+      Exits with 1 if a request or one of its tests fails.
+  tuiagger validate <collection-or-spec>
+      List problems in a spec
+
 Examples:
   tuiagger PetStore
   tuiagger ./openapi.json
   tuiagger https://petstore3.swagger.io/api/v3/openapi.json
+  tuiagger import PetStore https://petstore3.swagger.io/api/v3/openapi.json
 
 Options:
   --help, -h     Show this help message
@@ -63,22 +75,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	input := args[0]
-	collection, err := storage.ResolveCollection(input)
-	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-	if collection == nil {
-		fmt.Fprintf(stderr, "Error: Collection %q not found in ~/.tuiagger/\n\n", input)
-		fmt.Fprintln(stderr, "Make sure the directory exists and contains an OpenAPI spec file (JSON/YAML).")
-		printCollections(stderr)
-		return 1
+	if command, ok := commands[args[0]]; ok && !isCollection(args) {
+		if err := command(args[1:], stdout, stderr); err != nil {
+			if !errors.Is(err, errReported) {
+				fmt.Fprintf(stderr, "Error: %v\n", err)
+			}
+			return 1
+		}
+		return 0
 	}
 
-	parsed, err := openapi.ParseOpenAPISpec(collection.Source)
-	if err != nil {
-		fmt.Fprintf(stderr, "Error loading spec: %v\n", err)
+	collection, parsed, ok := loadCollection(args[0], stderr)
+	if !ok {
 		return 1
 	}
 
@@ -87,19 +95,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// and per collectionResolver.ts's setCollectionPath, only a real named
 	// collection scopes override/auth/environment storage to its directory.
 	displayName := collection.Name
-	collectionDir := collection.Path
-	if displayName == "Remote" || displayName == "Local" {
+	if collectionDir(collection) == "" {
 		displayName = ""
-		collectionDir = ""
 	}
 
-	store, err := storage.NewStore(collectionDir, "")
+	store, err := storage.NewStore(collectionDir(collection), "")
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
 
-	model := tui.New(parsed, displayName).WithServices(httpClient(), store).WithSource(collection.Source)
+	model := tui.New(parsed, displayName).
+		WithServices(request.ClientFor(store.LoadSettings()), store).
+		WithSource(collection.Source).
+		WithOrigin(collection.Origin)
 	if err := launchTUI(model); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
@@ -107,8 +116,45 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func httpClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second}
+// loadCollection resolves and parses a collection, path or URL, reporting
+// failures to stderr.
+func loadCollection(input string, stderr io.Writer) (*storage.CollectionConfig, *openapi.ParsedSpec, bool) {
+	collection, err := storage.ResolveCollection(input)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return nil, nil, false
+	}
+	if collection == nil {
+		fmt.Fprintf(stderr, "Error: Collection %q not found in ~/.tuiagger/\n\n", input)
+		fmt.Fprintln(stderr, "Make sure the directory exists and contains an OpenAPI spec file (JSON/YAML).")
+		printCollections(stderr)
+		return nil, nil, false
+	}
+	parsed, err := parseCollection(collection)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error loading spec: %v\n", err)
+		return nil, nil, false
+	}
+	return collection, parsed, true
+}
+
+// parseCollection reads the local copy of an imported spec, but resolves
+// relative servers and $refs against where it came from.
+func parseCollection(collection *storage.CollectionConfig) (*openapi.ParsedSpec, error) {
+	data, err := openapi.Load(collection.Source)
+	if err != nil {
+		return nil, err
+	}
+	return openapi.Parse(data, cmp.Or(collection.Origin, collection.Source))
+}
+
+// collectionDir is where a named collection keeps its data, "" for a bare
+// path or URL.
+func collectionDir(collection *storage.CollectionConfig) string {
+	if collection.Name == "Remote" || collection.Name == "Local" {
+		return ""
+	}
+	return collection.Path
 }
 
 // launchTUI runs the real Bubbletea program. It's a package-level var so
@@ -133,8 +179,7 @@ func printCollections(w io.Writer) {
 	if err != nil || len(collections) == 0 {
 		fmt.Fprintln(w, "No collections found in ~/.tuiagger/")
 		fmt.Fprintln(w, "\nTo create a collection:")
-		fmt.Fprintln(w, "  mkdir -p ~/.tuiagger/MyAPI")
-		fmt.Fprintln(w, "  cp openapi.json ~/.tuiagger/MyAPI/")
+		fmt.Fprintln(w, "  tuiagger import MyAPI <file-or-url>")
 		return
 	}
 	fmt.Fprintln(w, "Available collections:")

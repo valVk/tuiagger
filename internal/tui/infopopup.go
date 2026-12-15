@@ -14,13 +14,15 @@ const (
 	infoServers infoSection = iota
 	infoAuth
 	infoEnvironments
+	infoSettings
+	infoProblems
 )
 
-// infoPopupState composes the info popup's three independent sections —
-// SERVERS, AUTH, ENVIRONMENTS — each its own nested component (own state,
+// infoPopupState composes the info popup's independent sections —
+// SERVERS, AUTH, ENVIRONMENTS, SETTINGS, PROBLEMS — each its own nested component (own state,
 // own Update, own View: serversPanelState/authPanelState/
 // environmentsPanelState in infopopup_servers.go/infopopup_auth.go/
-// infopopup_env.go). This parent owns only which section is active and
+// infopopup_env.go/infopopup_settings.go). This parent owns only which section is active and
 // dispatches to whichever one — replaces what was one 656-line file
 // tangling all three concerns behind flat Model fields.
 type infoPopupState struct {
@@ -28,6 +30,8 @@ type infoPopupState struct {
 	Servers      serversPanelState
 	Auth         authPanelState
 	Environments environmentsPanelState
+	Settings     settingsPanelState
+	Problems     problemsPanelState
 }
 
 func newInfoPopupState(selectedServer int) infoPopupState {
@@ -43,6 +47,7 @@ func newInfoPopupState(selectedServer int) infoPopupState {
 func (m Model) enterInfo() Model {
 	m.ShowInfo = true
 	m.Info = newInfoPopupState(m.SelectedServer)
+	m.Info.Environments = m.Info.Environments.reload(m.Store)
 	return m
 }
 
@@ -74,6 +79,10 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.Info.Environments, cmd = m.Info.Environments.UpdateNewNameKey(msg, m.Store)
 		return m, cmd
+	}
+
+	if m.Info.Settings.Editing {
+		return m.handleSettingsKey(msg)
 	}
 
 	key := msg.String()
@@ -119,6 +128,10 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Info.Auth = m.Info.Auth.UpdateNav(key, authSchemeNames(m.Spec), m.Store)
 	case infoEnvironments:
 		m.Info.Environments = m.Info.Environments.UpdateListKey(key, m.Store)
+	case infoSettings:
+		return m.handleSettingsKey(msg)
+	case infoProblems:
+		m.Info.Problems = m.Info.Problems.Update(key, len(m.Spec.Problems))
 	}
 	return m, nil
 }
@@ -128,7 +141,10 @@ func (m Model) nextInfoSection() infoSection {
 	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
 		order = append(order, infoAuth)
 	}
-	order = append(order, infoEnvironments)
+	order = append(order, infoEnvironments, infoSettings)
+	if len(m.Spec.Problems) > 0 {
+		order = append(order, infoProblems)
+	}
 	for i, s := range order {
 		if s == m.Info.Section {
 			return order[(i+1)%len(order)]
@@ -153,15 +169,7 @@ func (m Model) renderInfoPopup(height, width int) string {
 	}
 	lines = append(lines, header)
 	if m.Spec.Spec.Info.Description != "" {
-		// InfoPopup.tsx's <Text wrap="truncate"> only truncates each line
-		// that's too WIDE for the terminal — it doesn't collapse the
-		// description to one line. A multi-paragraph OpenAPI description
-		// (common: literal '\n's between paragraphs/link lists) renders as
-		// that many rows in TS, so split on '\n' first, truncate each row
-		// individually, rather than truncating the whole string to one row.
-		for l := range strings.SplitSeq(m.Spec.Spec.Info.Description, "\n") {
-			lines = append(lines, dimStyle.Render(truncate(l, width-4)))
-		}
+		lines = append(lines, renderMarkdown(m.Spec.Spec.Info.Description, width-4)...)
 	}
 
 	inner := max(width-4, 1)
@@ -192,7 +200,11 @@ func (m Model) renderInfoPopup(height, width int) string {
 	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
 		section(infoAuth, m.Info.Auth.View(m.Spec, m.Store, m.Info.Section == infoAuth, inner))
 	}
-	section(infoEnvironments, m.Info.Environments.View(m.Store, m.Info.Section == infoEnvironments, inner))
+	section(infoEnvironments, m.Info.Environments.View(m.Info.Section == infoEnvironments, inner))
+	section(infoSettings, m.Info.Settings.View(m.Settings, m.Info.Section == infoSettings, inner))
+	if len(m.Spec.Problems) > 0 {
+		section(infoProblems, m.Info.Problems.View(m.Spec.Problems, m.Info.Section == infoProblems, inner))
+	}
 
 	// Too tall for the terminal: start at the section being used.
 	if len(lines) > height {

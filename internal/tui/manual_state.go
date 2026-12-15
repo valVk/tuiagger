@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -63,6 +64,33 @@ type manualState struct {
 
 	ShowSaveDialog bool
 	SaveDialog     saveDialogState
+
+	// Auth is nil to use the spec's security.
+	Auth     *storage.RequestAuth
+	AuthForm authFormState
+	Extras   storage.Extras
+}
+
+// request is the draft in the form it is stored and executed.
+func (s manualState) request() storage.ManualRequestState {
+	out := storage.ManualRequestState{
+		Method: s.Method, Path: s.Path, Body: s.Body, ContentType: manualSelectedContentType(s.ContentTypeTab),
+		Auth: s.Auth, Extras: s.Extras,
+	}
+	if out.Method == "" {
+		out.Method = "GET"
+	}
+	runner.SetCustomParams(&out, s.Params)
+	return out
+}
+
+// withRequest replaces the draft's content.
+func (s manualState) withRequest(req storage.ManualRequestState) manualState {
+	s.Path, s.Method, s.Body = req.Path, req.Method, req.Body
+	s.ContentTypeTab = indexOfContentType(req.ContentType)
+	s.Params = runner.CustomParams(req)
+	s.Auth, s.Extras = req.Auth, req.Extras
+	return s
 }
 
 func newManualState() manualState {
@@ -80,8 +108,10 @@ func newManualState() manualState {
 
 // enterManualNew starts a blank manual request draft — matches
 // useAppKeyboard.ts's 'm' handler.
-func (m Model) enterManualNew() Model {
-	m.Manual = newManualState()
+func (m Model) enterManualNew() Model { return m.enterManual(newManualState()) }
+
+func (m Model) enterManual(state manualState) Model {
+	m.Manual = state
 	m.Mode = ModeManual
 	m.ActivePanel = PanelRight
 	m.Viewer = responseViewer{}
@@ -95,24 +125,9 @@ func (m Model) enterManualNew() Model {
 // enterManualEdit loads an existing saved request into the builder for
 // editing — matches useAppKeyboard.ts's 'E' handler.
 func (m Model) enterManualEdit(sr *storage.SavedRequest) Model {
-	state := newManualState()
-	state.Path = sr.Path
-	state.Method = sr.Method
-	state.Body = sr.Body
-	state.ContentTypeTab = indexOfContentType(sr.ContentType)
+	state := newManualState().withRequest(sr.ManualRequestState)
 	state.EditingRequest = sr
-	for _, p := range sr.QueryParams {
-		state.Params = append(state.Params, storage.CustomParameter{ID: p.ID, Name: p.Key, Value: p.Value, In: "query", Enabled: p.Enabled})
-	}
-	for _, h := range sr.Headers {
-		state.Params = append(state.Params, storage.CustomParameter{ID: h.ID, Name: h.Key, Value: h.Value, In: "header", Enabled: h.Enabled})
-	}
-	m.Manual = state
-	m.Mode = ModeManual
-	m.ActivePanel = PanelRight
-	m.Viewer = responseViewer{}
-	m.RightScroll = 0
-	return m
+	return m.enterManual(state)
 }
 
 func (m Model) exitManual() Model {

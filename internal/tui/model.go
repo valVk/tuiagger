@@ -6,9 +6,12 @@
 package tui
 
 import (
+	"context"
+
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/request"
+	"github.com/valVK/tuiagger/internal/runner"
 	"github.com/valVK/tuiagger/internal/storage"
 )
 
@@ -54,6 +57,16 @@ type Model struct {
 
 	Loading bool
 	Viewer  responseViewer
+	// requestSeq numbers requests, so that a cancelled one's result can be
+	// told from the current one's.
+	requestSeq    int
+	cancelRequest context.CancelFunc
+
+	// Accept holds the response content type picked per endpoint.
+	Accept map[string]string
+
+	// Settings is what HTTPClient was built from.
+	Settings storage.Settings
 
 	HTTPClient request.HTTPClient
 	Store      *storage.Store
@@ -71,13 +84,19 @@ type Model struct {
 	ShowSchemas bool
 	Schemas     schemaBrowserState
 
+	ShowHistory bool
+	History     historyState
+
 	// Notice is a one-off message shown in the status bar until the next
 	// keypress.
 	Notice string
 
 	// Source is the collection/path/URL the spec was loaded from, kept for
 	// Ctrl+R reload (re-runs openapi.ParseOpenAPISpec against it).
-	Source      string
+	Source string
+	// Origin is where an imported collection's spec is updated from; Source
+	// is then its local copy.
+	Origin      string
 	SpecLoading bool
 	SpecError   string
 
@@ -98,6 +117,7 @@ func New(spec *openapi.ParsedSpec, collectionName string) Model {
 		EndpointsByTag: endpointsByTag,
 		ExpandedTags:   make(map[string]bool, len(spec.Tags)),
 		ActivePanel:    PanelLeft,
+		Accept:         map[string]string{},
 	}
 	return m.rebuildFlatList()
 }
@@ -108,12 +128,23 @@ func New(spec *openapi.ParsedSpec, collectionName string) Model {
 func (m Model) WithServices(client request.HTTPClient, store *storage.Store) Model {
 	m.HTTPClient = client
 	m.Store = store
+	if store != nil {
+		m.Settings = store.LoadSettings()
+	}
 	return m.refreshSavedRequests()
 }
 
 // refreshSavedRequests reloads saved requests/custom tags from disk and
 // recomputes AllTags/FlatList, matching useSavedRequests.ts's store-backed
 // getAllTags — called after any CRUD on saved requests or custom tags.
+// reportSave shows why something could not be stored.
+func (m Model) reportSave(err error) Model {
+	if err != nil {
+		m.Notice = err.Error()
+	}
+	return m
+}
+
 func (m Model) refreshSavedRequests() Model {
 	if m.Store == nil {
 		return m
@@ -167,6 +198,7 @@ func (m Model) isEditingText() bool {
 		m.Manual.EditingPath || m.Manual.ParamEditing || m.Manual.EditingBody ||
 		m.Manual.ShowSaveDialog || m.Mode == ModeRenameTag ||
 		m.Search.Typing || (m.ShowSchemas && m.Schemas.Filtering) ||
+		m.Viewer.Prompt != promptNone || m.Manual.AuthForm.Active || m.Info.Settings.Editing ||
 		m.Info.Auth.Editing || m.Info.Auth.Form.Active || m.Info.Environments.InsertingVar || m.Info.Environments.AddingEnv
 }
 
@@ -185,6 +217,13 @@ func (m Model) WithSource(source string) Model {
 	return m
 }
 
+// WithOrigin makes Ctrl+R fetch the spec from origin and update the local
+// copy at Source.
+func (m Model) WithOrigin(origin string) Model {
+	m.Origin = origin
+	return m
+}
+
 func (m Model) Init() tea.Cmd { return nil }
 
 // responseMsg carries a completed request's result back into Update — the
@@ -192,6 +231,10 @@ func (m Model) Init() tea.Cmd { return nil }
 type responseMsg struct {
 	response *request.Response
 	curl     string
+	owner    string // see viewerOwner; "" shows everywhere
+	seq      int    // see requestSeq; 0 is always current
+	result   *runner.Result
+	saveErr  error // from storing the endpoint's override before the run
 }
 
 // reloadMsg carries the result of a Ctrl+R reload, matching
@@ -206,10 +249,23 @@ type reloadMsg struct {
 }
 
 func (m Model) reloadCmd() tea.Cmd {
-	source := m.Source
+	source, origin := m.Source, m.Origin
+	if origin == "" {
+		return func() tea.Msg {
+			parsed, err := openapi.ParseOpenAPISpec(source)
+			return reloadMsg{spec: parsed, err: err}
+		}
+	}
 	return func() tea.Msg {
-		parsed, err := openapi.ParseOpenAPISpec(source)
-		return reloadMsg{spec: parsed, err: err}
+		data, err := openapi.Load(origin)
+		if err != nil {
+			return reloadMsg{err: err}
+		}
+		parsed, err := openapi.Parse(data, origin)
+		if err != nil {
+			return reloadMsg{err: err}
+		}
+		return reloadMsg{spec: parsed, err: storage.SaveSpec(source, data)}
 	}
 }
 
@@ -219,17 +275,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.Width, m.Height = msg.Width, msg.Height
 		return m, nil
 	case responseMsg:
-		m.Loading = false
-		var cmd tea.Cmd
-		m.Viewer, cmd = m.Viewer.Update(msg)
-		m.RightScroll = m.scrollToResponse()
-		return m, cmd
+		return m.applyResponse(msg)
 	case yankExpiredMsg:
 		var cmd tea.Cmd
 		m.Viewer, cmd = m.Viewer.Update(msg)
 		return m, cmd
 	case bodyEditedMsg:
 		return m.applyEditedBody(msg), nil
+	case scriptEditedMsg:
+		return m.applyEditedScript(msg), nil
+	case curlPastedMsg:
+		return m.applyPastedCurl(msg), nil
 	case responseSavedMsg:
 		m.Notice = "Saved response to " + msg.path
 		if msg.err != nil {
@@ -249,6 +305,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) applyReload(msg reloadMsg) Model {
 	m.SpecLoading = false
+	if msg.err != nil && m.Origin != "" {
+		// The local copy still works.
+		m.Notice = "Not updated, using the saved copy: " + msg.err.Error()
+		return m
+	}
 	if msg.err != nil {
 		m.SpecError = msg.err.Error()
 		return m
@@ -262,9 +323,14 @@ func (m Model) applyReload(msg reloadMsg) Model {
 	m = m.rebuildFlatList()
 	m.LeftIndex = m.safeLeftIndex()
 	m.Mode = ModeBrowse
+	if m.Loading {
+		m = m.cancel()
+	}
 	m.Viewer = responseViewer{}
-	m.Loading = false
 	m.RightScroll = 0
+	if m.Origin != "" {
+		m.Notice = "Updated from " + m.Origin
+	}
 	return m
 }
 
@@ -310,8 +376,23 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ShowSchemas = !done
 		return m, cmd
 	}
+	if m.ShowHistory {
+		return m.handleHistoryKey(key)
+	}
 	if m.Search.Typing {
 		return m.handleSearchKey(msg)
+	}
+	if m.Viewer.Prompt != promptNone {
+		return m.handleViewerPromptKey(msg)
+	}
+	if m.Loading && !m.isEditingText() {
+		switch key {
+		case "esc":
+			return m.cancel(), nil
+		case "e":
+			m.Notice = "A request is already running (Esc: cancel)"
+			return m, nil
+		}
 	}
 
 	// Every other mode has its own Update entry point; browse (the
@@ -407,18 +488,19 @@ func (m Model) clampRightScroll() int {
 // unless it happens to fit above the fold — found via a user report that a
 // fresh response wasn't visible without manually scrolling down every time.
 // Falls back to 0 for anything this can't compute a real answer for (no
-// endpoint selected, manual builder — see the doc comment on why manual
-// mode isn't covered yet).
+// endpoint selected).
 func (m Model) scrollToResponse() int {
 	item := m.selectedItem()
-	if item == nil || item.Type == ItemTag || m.Mode == ModeManual {
+	if m.Mode != ModeManual && (item == nil || item.Type == ItemTag) {
 		return 0
 	}
 
-	_, inner, _ := m.rightPanelLayout()
+	rightWidth, inner, _ := m.rightPanelLayout()
 
 	var lines []string
 	switch {
+	case m.Mode == ModeManual:
+		lines = m.renderManualLines(rightWidth)
 	case m.Mode == ModeTryIt:
 		lines, _ = m.renderTryItLines(item.Endpoint, inner)
 	case item.Type == ItemSavedRequest:

@@ -292,7 +292,7 @@ func TestResponseViewerRenderHintTextVariants(t *testing.T) {
 	resp := &request.Response{Status: 200}
 
 	short := newResponseViewer("one\ntwo")
-	if out := strings.Join(short.render(resp, "", true, 80), "\n"); !strings.Contains(out, "v: visual  y: yank") {
+	if out := strings.Join(short.render(resp, "", true, 80), "\n"); !strings.Contains(out, "v: select  y: yank") {
 		t.Errorf("expected short-body hint, got:\n%s", out)
 	}
 
@@ -301,7 +301,7 @@ func TestResponseViewerRenderHintTextVariants(t *testing.T) {
 		many = append(many, "line")
 	}
 	long := newResponseViewer(strings.Join(many, "\n"))
-	if out := strings.Join(long.render(resp, "", true, 80), "\n"); !strings.Contains(out, "g/G: top/bottom") {
+	if out := strings.Join(long.render(resp, "", true, 80), "\n"); !strings.Contains(out, "g/G: ends") {
 		t.Errorf("expected scrollable hint, got:\n%s", out)
 	}
 

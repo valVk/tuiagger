@@ -171,7 +171,10 @@ STEPS: list[Step] = [
     ("Esc closes the manual request builder", "\x1b", SPEC_TITLE),
     ("i opens the info popup", "i", r"SERVERS"),
     ("Tab switches info popup section", "\t", r"AUTH|ENVIRONMENTS"),
+    ("Tab reaches the settings", "\t\t", r"Enter: change"),
     ("Esc closes the info popup", "\x1b", SPEC_TITLE),
+    ("H opens the history", "H", r"no requests executed yet"),
+    ("Esc closes the history", "\x1b", SPEC_TITLE),
     ("? opens the help cheatsheet", "?", r"KEYBOARD SHORTCUTS"),
     ("? closes the help cheatsheet", "?", SPEC_TITLE),
 ]
