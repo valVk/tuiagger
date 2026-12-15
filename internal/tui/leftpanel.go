@@ -59,7 +59,7 @@ func (m Model) handleLeftPanelKey(key string) (tea.Model, tea.Cmd) {
 		m.ResponseTab = 0
 		return m, nil
 	case "enter":
-		if item := m.selectedItem(); item != nil && (item.Type == ItemTag || item.Type == ItemCollection) {
+		if item := m.selectedItem(); item != nil && item.Type != ItemEndpoint && item.Type != ItemSavedRequest {
 			m.toggleTag(item.group())
 		}
 		return m, nil
@@ -86,7 +86,7 @@ func (m *Model) toggleTag(group listGroup) {
 }
 
 func (c listContent) allExpanded() map[listGroup]bool {
-	out := map[listGroup]bool{}
+	out := map[listGroup]bool{{}: true}
 	for _, tag := range c.Tags {
 		out[listGroup{Tag: tag}] = true
 	}
@@ -124,7 +124,11 @@ func (m Model) renderLeftPanel(height, width int) string {
 		suffix = dimStyle.Render("(i)")
 	}
 	titleText := boldStyle.Render("ENDPOINTS")
-	if m.Spec != nil {
+	if m.grouped() {
+		if m.CollectionName != "" {
+			titleText = boldStyle.Render(truncate(m.CollectionName, inner))
+		}
+	} else if m.Spec != nil {
 		titleText = boldStyle.Render(truncate(m.Spec.Spec.Info.Title, inner))
 	}
 	switch {
@@ -188,7 +192,8 @@ func (m Model) renderLeftPanel(height, width int) string {
 // saved override exists for that endpoint (path/method/body/params), and
 // highlight the path (not the whole row) when selected.
 func (m Model) renderListRow(item FlatListItem, selected bool, width int) string {
-	if item.Type == ItemTag || item.Type == ItemCollection {
+	nested := item.CollectionID != "" || m.grouped()
+	if item.Type != ItemEndpoint && item.Type != ItemSavedRequest {
 		arrow := "▶"
 		// A search result shows every match, whatever is expanded.
 		if m.ExpandedTags[item.group()] || m.Search.Query != "" {
@@ -202,11 +207,17 @@ func (m Model) renderListRow(item FlatListItem, selected bool, width int) string
 			count = m.collectionSize(item.CollectionID)
 			name = "◆ " + item.Collection.Name
 			style = yellowStyle.Bold(true)
+		case item.Type == ItemMain:
+			count = len(m.Spec.Endpoints) + m.savedIn("")
+			name = "◆ " + m.mainTitle()
+			style = yellowStyle.Bold(true)
 		case item.CollectionID != "":
-			indent = "  "
 			count += len(m.Specs[item.CollectionID].endpoints[item.TagName])
 		default:
 			count += len(m.EndpointsByTag[item.TagName])
+		}
+		if nested && item.Type == ItemTag {
+			indent = "  "
 		}
 		if selected {
 			style = style.Foreground(lipgloss.Color("6")).Reverse(true)
@@ -219,7 +230,7 @@ func (m Model) renderListRow(item FlatListItem, selected bool, width int) string
 		method := padRight(strings.ToUpper(sr.Method), 6)
 		methodStyle := lipgloss.NewStyle().Foreground(MethodColor(sr.Method)).Bold(true)
 		indent := "  "
-		if item.CollectionID != "" && item.TagName != "" {
+		if nested && item.TagName != "" {
 			indent = "    "
 		}
 		name := truncate(sr.Name+"*", max(width-len(indent)-7, 4))
@@ -232,7 +243,7 @@ func (m Model) renderListRow(item FlatListItem, selected bool, width int) string
 
 	ep := item.Endpoint
 	cursor := "  "
-	if item.CollectionID != "" {
+	if nested {
 		cursor = "    "
 	}
 	if m.Store != nil && m.Store.GetEndpointOverride(string(ep.Method), overridePath(ep)) != nil {

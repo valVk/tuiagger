@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/openapi"
+	"github.com/valVK/tuiagger/internal/request"
 )
 
 // searchState backs the left panel's 'f' filter. Query applies whenever it
@@ -39,7 +40,22 @@ func (m Model) listContent() listContent {
 			endpoints[listGroup{id, tag}] = list
 		}
 	}
-	return listContent{Tags: m.AllTags, Endpoints: endpoints, Saved: m.SavedRequestsByTag, Collections: m.Collections, Folders: m.Folders}
+	main := ""
+	if m.grouped() {
+		main = m.mainTitle()
+	}
+	return listContent{Main: main, Tags: m.AllTags, Endpoints: endpoints, Saved: m.SavedRequestsByTag, Collections: m.Collections, Folders: m.Folders}
+}
+
+// grouped reports whether the main spec has a row of its own. Without
+// collections to tell it from, its tags are at the top level.
+func (m Model) grouped() bool { return len(m.Collections) > 0 && len(m.AllTags) > 0 }
+
+func (m Model) mainTitle() string {
+	if title := strings.TrimSpace(request.Printable(m.Spec.Spec.Info.Title)); title != "" {
+		return title
+	}
+	return "API"
 }
 
 // matchesAll reports whether every term occurs in at least one field, so
@@ -84,7 +100,7 @@ func (m Model) clearSearch() Model {
 // reveal selects a row, expanding the groups it is in.
 func (m Model) reveal(row FlatListItem) Model {
 	expanded := maps.Clone(m.ExpandedTags)
-	if row.CollectionID != "" && row.Type != ItemCollection {
+	if row.Type != ItemCollection && row.Type != ItemMain {
 		expanded[listGroup{CollectionID: row.CollectionID}] = true
 	}
 	if row.Type == ItemEndpoint || row.Type == ItemSavedRequest {

@@ -66,6 +66,8 @@ With a collection selected in the left panel:
 | `R` | Rename it (also its folders) |
 | `D` | Delete it with its spec and requests (asks first); also its folders |
 
+In a project with collections, the main spec is a collapsible row too. On it, `a` opens its auth in the info panel, `s` selects the next server, `m` creates a request and `Ctrl+r` updates the spec; it can't be renamed or deleted.
+
 ## Right panel
 
 For the selected endpoint or saved request:
@@ -86,12 +88,15 @@ After a request was executed, the keys under [Response](#response) work as well.
 
 ## Try it out
 
+After a request, the panel shows the response. `k` or `j` leads back to the form, `g` to its top, and `J` / `K` to the response again. This also applies to manual requests.
+
 | Key | Action |
 |-----|--------|
 | `e` | Execute |
 | `p` | Edit the path |
 | `m` | Next HTTP method |
 | `A` | Next `Accept` content type |
+| `g` | Back to the top |
 | `r` | Reset everything changed for this endpoint (asks first) |
 | `<` / `>` | Edit the pre-request / post-response script |
 | `Esc` | Back to browsing |
@@ -105,6 +110,7 @@ After a request was executed, the keys under [Response](#response) work as well.
 | `m` | Next HTTP method |
 | `a` | Edit this request's auth |
 | `P` | Replace the draft with the curl command in the clipboard |
+| `g` | Back to the top |
 | `s` | Save |
 | `D` | Delete the saved request being edited (asks first) |
 | `<` / `>` | Edit the pre-request / post-response script |
@@ -112,7 +118,7 @@ After a request was executed, the keys under [Response](#response) work as well.
 
 ## Parameters and headers
 
-Try-it-out and the request builder share these. `k` on the first parameter moves up to the headers, `j` after the last one moves down to the body.
+Try-it-out and the request builder share these. `k` on the first parameter moves up to the headers, `j` after the last one moves down to the body. Both stop at the ends: `k` on the first header shows the top of the page.
 
 | Key | Action |
 |-----|--------|
@@ -160,6 +166,8 @@ With the body focused:
 | `Esc` | Stop selecting, then clear the filter |
 
 ## Info panel
+
+Servers, auth schemes and problems are listed for every spec of the project. The panel opens at the one selected in the left panel.
 
 | Key | Action |
 |-----|--------|

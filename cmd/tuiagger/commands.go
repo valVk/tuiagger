@@ -286,7 +286,6 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	client := request.ClientFor(store.LoadSettings())
-	credentials := runner.Credentials(store)
 	_, bail := flags["--bail"]
 	failed, done := 0, 0
 	heading := ""
@@ -299,9 +298,9 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 		if own := specs[saved.CollectionID]; own != nil {
 			spec, server = own.Spec, collection.Server
 		}
-		req := runner.FromSaved(saved.Name, saved.ManualRequestState, spec, server, credentials)
+		req := runner.FromSaved(saved.Name, saved.ManualRequestState, spec, server, runner.Credentials(store, saved.CollectionID))
 		if req.Collection = collection; collection != nil {
-			req.Global = runner.GlobalOf(parsed.Spec, 0)
+			req.Global = runner.GlobalOf(parsed.Spec, 0, runner.Credentials(store, ""))
 		}
 		if saved.CollectionID != heading {
 			heading = saved.CollectionID

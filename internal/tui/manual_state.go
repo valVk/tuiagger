@@ -103,8 +103,8 @@ func newManualState() manualState {
 		NewParamIn: "query",
 		PathInput:  textinput.New(),
 		HeaderTable: headerTableState{
-			NameInput:  textinput.New(),
-			ValueInput: textinput.New(),
+			NameInput:  newCellInput(),
+			ValueInput: newCellInput(),
 		},
 		BodyInput: newBodyTextarea(),
 	}
@@ -129,7 +129,7 @@ func (m Model) enterManual(state manualState) Model {
 	// Matches enterTryIt: without this, whatever scroll offset was left
 	// over from browsing (or a previous manual session) carries into the
 	// new draft instead of starting at the top.
-	m.RightScroll = 0
+	m.RightScroll, m.FreeScroll = 0, false
 	return m
 }
 

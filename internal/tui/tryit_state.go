@@ -158,8 +158,8 @@ func (m Model) enterTryIt() Model {
 		contentType := selectedContentType(ep, state.ContentTypeTab)
 		state.Body = scaffoldFor(ep.Operation.RequestBody.Content, contentType, true)
 	}
-	state.HeaderTable.ValueInput = textinput.New()
-	state.HeaderTable.NameInput = textinput.New()
+	state.HeaderTable.ValueInput = newCellInput()
+	state.HeaderTable.NameInput = newCellInput()
 	state.NewParamIn = "query"
 	state.PathInput = textinput.New()
 	state.BodyInput = newBodyTextarea()
@@ -172,7 +172,7 @@ func (m Model) enterTryIt() Model {
 	// endpoint's docs (or a previous response) carries into try-it-out,
 	// which can land the view mid-way through the (now longer, since the
 	// body auto-scaffolds) content instead of at the top.
-	m.RightScroll = 0
+	m.RightScroll, m.FreeScroll = 0, false
 	return m
 }
 

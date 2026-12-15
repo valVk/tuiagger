@@ -321,28 +321,25 @@ type collectionAuthState struct {
 }
 
 func (m Model) enterCollectionAuth(c *storage.Collection) Model {
-	schemes := authSchemeNames(m.Spec)
-	form := newAuthForm(c.Auth, schemes)
+	form := newAuthForm(c.Auth, m.schemesFor(c.ID))
 	form.Title = "AUTH OF " + ansi.Truncate(c.Name, 40, "..")
-	form.Hint = "inherit: use the global auth (i, then Tab)"
-	if declared := m.declaredSchemes(c.ID); declared != "" {
-		form.Hint = ansi.Truncate("The spec asks for: "+declared, 58, "..")
+	form.Hint = "inherit: use the main spec's auth (i, then Tab)"
+	if c.Spec != "" {
+		form.Hint = "inherit: use what its spec asks for (i, then Tab)"
 	}
 	m.CollectionAuth = collectionAuthState{c.ID, form}
 	return m
 }
 
-// declaredSchemes lists the kinds of auth a collection's spec defines.
-func (m Model) declaredSchemes(id string) string {
-	spec := m.Specs[id].ParsedSpec
-	if spec == nil {
-		return ""
-	}
-	var labels []string
+// describeSchemes lists a spec's security schemes and their credentials.
+func (m Model) describeSchemes(id string) string {
+	spec, _ := m.specOf(id)
+	var schemes []string
 	for _, name := range authSchemeNames(spec) {
-		labels = append(labels, request.Printable(authSchemeLabel(spec.Spec.Components.SecuritySchemes[name])))
+		label := authSchemeLabel(spec.Spec.Components.SecuritySchemes[name])
+		schemes = append(schemes, request.Printable(name+", "+label)+" ("+m.credentialNote(id, name)+")")
 	}
-	return strings.Join(labels, ", ")
+	return strings.Join(schemes, "; ")
 }
 
 func (m Model) handleCollectionAuthKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -539,9 +536,7 @@ func (m Model) renderCollectionLines(c *storage.Collection, width int) []string 
 	if own.ParsedSpec != nil {
 		info := own.Spec.Info
 		lines = append(lines, dimStyle.Render(request.Printable(info.Title+"  v"+info.Version+"  OpenAPI "+own.Spec.OpenAPI)))
-		if info.Description != "" {
-			lines = append(append(lines, renderMarkdown(info.Description, width)...), "")
-		}
+		lines = append(append(lines, renderSpecInfo(own.Spec, width)...), "")
 	}
 	if own.err != nil {
 		lines = append(lines, lipgloss.NewStyle().Foreground(color5xx).Render("spec not loaded: "+request.Printable(own.err.Error())))
@@ -554,16 +549,17 @@ func (m Model) renderCollectionLines(c *storage.Collection, width int) []string 
 		server += dimStyle.Render("  (s: next)")
 	}
 	lines = append(lines, server)
-	if c.Auth != nil {
+	schemes := m.describeSchemes(c.ID)
+	switch {
+	case c.Auth != nil:
 		lines = append(lines, dimStyle.Render("auth: ")+describeRequestAuth(c.Auth))
-	} else {
-		lines = append(lines, dimStyle.Render("auth: ")+"inherit the global auth (i)")
-		if host, other := runner.OtherHost(m.baseURL(""), m.baseURL(c.ID), ""); other {
-			wrapped(yellowStyle.Render("The global auth is only sent to the main API's server, not to " + host + ". Press a to set this collection's own."))
+		if schemes != "" {
+			wrapped(dimStyle.Render("replaces what the spec asks for: ") + schemes)
 		}
-	}
-	if declared := m.declaredSchemes(c.ID); declared != "" {
-		wrapped(dimStyle.Render("the spec asks for: ") + declared)
+	case schemes != "":
+		wrapped(dimStyle.Render("auth: ") + schemes + dimStyle.Render("  (i, then Tab: set)"))
+	default:
+		lines = append(lines, dimStyle.Render("auth: ")+"its spec asks for none"+dimStyle.Render("  (a: set)"))
 	}
 	if c.Source != "" {
 		wrapped(dimStyle.Render("imported from: ") + request.Printable(c.Source) + dimStyle.Render("  (Ctrl+r: update)"))
@@ -583,6 +579,36 @@ func (m Model) renderCollectionLines(c *storage.Collection, width int) []string 
 		for _, problem := range own.Problems {
 			wrapped(yellowStyle.Render(request.Printable(problem)))
 		}
+	}
+	return lines
+}
+
+// renderMainLines is the same for the main spec.
+func (m Model) renderMainLines(width int) []string {
+	info := m.Spec.Spec.Info
+	banner := dimStyle.Render("[ ") + cyanStyle.Render("Auth (a)") + dimStyle.Render(" ][ ") + cyanStyle.Render("New request (m)") + dimStyle.Render(" ]")
+	lines := []string{
+		yellowStyle.Render("MAIN SPEC ") + boldStyle.Render(ansi.Truncate(m.mainTitle(), max(width-10, 4), "..")),
+		dimStyle.Render(strings.Repeat("─", width)),
+		lipgloss.NewStyle().Width(width).Align(lipgloss.Right).Render(banner),
+		dimStyle.Render(request.Printable("v" + info.Version + "  OpenAPI " + m.Spec.Spec.OpenAPI)),
+	}
+	lines = append(append(lines, renderSpecInfo(m.Spec.Spec, width)...), "")
+	wrapped := func(text string) {
+		lines = append(lines, strings.Split(ansi.Wrap(text, width, ""), "\n")...)
+	}
+	server := dimStyle.Render("server: ") + m.baseURL("")
+	if len(m.Spec.Spec.Servers) > 1 {
+		server += dimStyle.Render("  (s: next)")
+	}
+	lines = append(lines, server)
+	schemes := m.describeSchemes("")
+	if schemes == "" {
+		schemes = "the spec asks for none"
+	}
+	wrapped(dimStyle.Render("auth: ") + schemes)
+	if m.Origin != "" {
+		wrapped(dimStyle.Render("imported from: ") + request.Printable(m.Origin) + dimStyle.Render("  (Ctrl+r: update)"))
 	}
 	return lines
 }

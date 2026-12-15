@@ -53,6 +53,7 @@ tuiagger/
 │   │   ├── contenttype.go             # contentTypeCycle — shared content-type cycling (tryit + manual)
 │   │   ├── bodybox.go                 # Shared BODY box render (tryit + manual)
 │   │   ├── execute.go                 # start/cancel a runner.Request, apply its result, response ownership, Accept
+│   │   ├── formscroll.go              # Moving between a form and its response (tryit + manual)
 │   │   ├── headertable.go             # Shared HEADERS table sub-widget (tryit + manual)
 │   │   ├── paramtable.go              # Shared custom/add-new PARAMETERS row sub-widget
 │   │   ├── responseviewer.go          # Response body + tests/console + curl viewer (visual select/yank)
@@ -62,6 +63,7 @@ tuiagger/
 │   │   ├── authform.go                # Manual builder: per-request auth form (a)
 │   │   ├── curlpaste.go               # Manual builder: request from a curl command (P)
 │   │   ├── markdown.go                # Markdown/HTML descriptions -> styled, wrapped lines
+│   │   ├── specgroups.go              # Servers, auth schemes and problems of all specs of the project
 │   │   ├── infopopup.go               # Info popup: thin parent, section dispatch
 │   │   ├── infopopup_servers.go       # Info popup: SERVERS section
 │   │   ├── infopopup_auth.go          # Info popup: AUTH section
@@ -217,6 +219,8 @@ Try It Out:
   p             - Edit path override
   m             - Cycle HTTP method
   r             - Reset overrides
+  g             - Back to the top (also in the manual builder)
+  j / k         - After a request: back from the response to the form; J / K show the response again
   Esc           - Exit try-it-out
   k (at first PARAMETERS row) - Focus the HEADERS section
   j (past last param) - Focus the BODY section
@@ -331,9 +335,11 @@ Save Dialog (s):
 
 ### Collections in a project
 - One project (`~/.tuiagger/<name>`) holds a main spec plus any number of collections (`storage.Collection`, in `saved-requests.json`). Each has its own OpenAPI spec (`specs/<id>.spec`; none for one created with `N`), auth, variables, selected server and saved requests
+- If there are collections, the main spec is a collapsible row as well (`ItemMain`, group `listGroup{}`); without any, its tags are at the top level (`Model.grouped`)
 - `CollectionID` on `ParsedEndpoint`, `ManualRequestState` and `CustomTag` links them to a collection, "" is the main spec. Overrides of a collection's endpoints are keyed by `storage.CollectionPath`
-- Auth order: the request's own, its collection's, the global one (main spec's schemes and the info panel's credentials). `none` ends the search. Operations with `security: []` don't get the collection's auth. A collection's auth is never copied into requests or history
-- Global credentials only go to the main API's selected server, resolved without collection variables
+- Auth order: the request's own, its collection's (`a`), then the schemes its spec asks for, with the credentials from the info panel. `none` ends the search. Operations with `security: []` don't get the collection's auth. A collection's auth is never copied into requests or history
+- Every spec has its own credentials, in `auth.json` under `storage.CollectionPath(id, scheme)`. A missing one is replaced by the main spec's for the same scheme, but only if the request goes to the main spec's selected server, resolved without collection variables (`Request.resolveSchemes`; `Model.credentialNote` describes the same choice)
+- The info panel's SERVERS, AUTH and SPEC PROBLEMS list all specs (`specgroups.go`); environments and settings belong to the project
 - Variables: the active environment wins over the collection's. Captures and scripts write to the active environment, or to the collection if none is active (`runner.StoreVariables`)
 - Importing the same source again replaces the spec and nothing else
 - All stored formats are our own; there is no compatibility with other tools to keep

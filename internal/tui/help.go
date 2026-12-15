@@ -32,7 +32,7 @@ var helpSections = []helpSection{
 	}},
 	{"LEFT PANEL", []helpEntry{
 		{"j / k", "Move up / down"},
-		{"Enter", "Expand / collapse tag"},
+		{"Enter", "Expand / collapse"},
 		{"g / G", "First / last item"},
 		{"c / x", "Collapse / expand all tags"},
 		{"f", "Find endpoints (Enter: keep, Esc: clear)"},
@@ -65,7 +65,8 @@ var helpSections = []helpSection{
 		{"< / >", "Edit pre-request / post-response script"},
 	}},
 	{"TRY IT OUT / MANUAL", []helpEntry{
-		{"e", "Execute request"},
+		{"e", "Execute request (then j / k: back to the form)"},
+		{"g", "Back to the top"},
 		{"p", "Edit path"},
 		{"m", "Cycle HTTP method"},
 		{"s", "Save request (manual mode)"},

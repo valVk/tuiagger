@@ -55,9 +55,9 @@ type environmentsPanelState struct {
 
 func newEnvironmentsPanelState() environmentsPanelState {
 	return environmentsPanelState{
-		KeyInput:     textinput.New(),
-		ValueInput:   textinput.New(),
-		NewNameInput: textinput.New(),
+		KeyInput:     newCellInput(),
+		ValueInput:   newCellInput(),
+		NewNameInput: newCellInput(),
 	}
 }
 

@@ -41,12 +41,23 @@ func ActiveEnvironment(store *storage.Store) Environment {
 	return Environment{Name: active.Name, Vars: active.Variables}
 }
 
-// Credentials loads the stored credential of every security scheme.
-func Credentials(store *storage.Store) map[string]string {
+// Credentials loads the stored credentials for the security schemes of a
+// collection's spec, or of the main one if collectionID is "".
+func Credentials(store *storage.Store, collectionID string) map[string]string {
 	if store == nil {
 		return nil
 	}
-	return store.LoadAuth().Credentials
+	all := store.LoadAuth().Credentials
+	if collectionID == "" {
+		return all
+	}
+	own := map[string]string{}
+	for key, credential := range all {
+		if name, ok := strings.CutPrefix(key, storage.CollectionPath(collectionID, "")); ok {
+			own[name] = credential
+		}
+	}
+	return own
 }
 
 // Request is a request as entered, with {{references}} unresolved.
@@ -66,7 +77,8 @@ type Request struct {
 	Servers []openapi.Server
 	Server  int
 
-	// Security applies unless Auth replaces it.
+	// Security applies unless Auth replaces it. Credentials are those for
+	// the request's own spec.
 	Security    []openapi.SecurityRequirement
 	Schemes     map[string]openapi.SecurityScheme
 	Credentials map[string]string
@@ -88,20 +100,26 @@ type Request struct {
 
 // Global is the part of the project's main API that collections share.
 type Global struct {
-	Schemes map[string]openapi.SecurityScheme
-	Servers []openapi.Server
-	Server  int
+	Schemes     map[string]openapi.SecurityScheme
+	Credentials map[string]string
+	Servers     []openapi.Server
+	Server      int
 	// baseURL is Servers resolved without the collection's variables.
 	baseURL string
 }
 
 // GlobalOf describes the main API with the selected server.
-func GlobalOf(spec *openapi.Spec, server int) Global {
-	g := Global{Servers: spec.Servers, Server: server}
+func GlobalOf(spec *openapi.Spec, server int, credentials map[string]string) Global {
+	g := Global{Servers: spec.Servers, Server: server, Credentials: credentials}
 	if spec.Components != nil {
 		g.Schemes = spec.Components.SecuritySchemes
 	}
 	return g
+}
+
+// SameScheme reports whether a credential for one scheme suits the other.
+func SameScheme(a, b openapi.SecurityScheme) bool {
+	return a.Type == b.Type && strings.EqualFold(a.Scheme, b.Scheme) && a.In == b.In && a.Name == b.Name
 }
 
 // LoadSpec reads a collection's spec, nil if it has none.
@@ -372,39 +390,67 @@ func (r *Result) build(req Request, envVars map[string]string) (request.Spec, []
 		spec.OperationSecurity, spec.SecuritySchemes, spec.AuthCredentials = ownAuth(*auth, envVars)
 		return spec, nil, nil
 	}
-	spec.SecuritySchemes = req.Schemes
-	spec.AuthCredentials = make(map[string]string, len(req.Credentials))
-	for name, credential := range req.Credentials {
-		spec.AuthCredentials[name] = request.Interpolate(credential, envVars)
-	}
+	withheld := req.resolveSchemes(&spec, auth != nil, envVars)
 	if auth != nil {
 		requirement := openapi.SecurityRequirement{}
 		for _, name := range auth.Schemes {
 			requirement[name] = nil
 		}
 		spec.OperationSecurity = []openapi.SecurityRequirement{requirement}
-		// Schemes picked for or in a collection are the global ones.
-		spec.SecuritySchemes = maps.Clone(req.Schemes)
-		if spec.SecuritySchemes == nil {
-			spec.SecuritySchemes = map[string]openapi.SecurityScheme{}
+	} else {
+		spec.OperationSecurity = req.Security
+	}
+	for _, name := range request.ChosenSchemes(spec) {
+		if host := withheld[name]; host != "" {
+			r.log("The credential for " + name + " is not sent to " + host + ". Set the request's or its collection's own auth if it needs any.")
 		}
-		maps.Copy(spec.SecuritySchemes, req.Global.Schemes)
-		return spec, request.ChosenSchemes(spec), nil
 	}
-	spec.OperationSecurity = req.Security
-	schemes := request.ChosenSchemes(spec)
-	// An absolute URL may point anywhere, and so may a collection's servers;
-	// the global credentials belong to the main API's server.
-	home := base
-	if req.Collection != nil {
-		home = req.Global.baseURL
+	for name := range withheld {
+		delete(spec.AuthCredentials, name)
 	}
-	if host, other := OtherHost(home, base, path); other && len(schemes) > 0 {
-		spec.OperationSecurity = nil
-		r.log("The global credentials are not sent to " + host + ". Set the request's or its collection's own auth if it needs any.")
-		return spec, nil, nil
+	return spec, request.ChosenSchemes(spec), nil
+}
+
+// resolveSchemes fills in the security schemes a request can use and their
+// credentials. An absolute URL may point anywhere, and so may a collection's
+// servers, so credentials are meant for the server of the spec they were
+// entered for. Those that must not be sent are returned with the host.
+// Schemes chosen by name are sent wherever the request goes.
+func (req *Request) resolveSchemes(spec *request.Spec, chosen bool, envVars map[string]string) map[string]string {
+	withheld := map[string]string{}
+	spec.SecuritySchemes = map[string]openapi.SecurityScheme{}
+	spec.AuthCredentials = map[string]string{}
+	add := func(name string, scheme openapi.SecurityScheme, credential, home string, chosen bool) {
+		spec.SecuritySchemes[name] = scheme
+		if credential == "" {
+			return
+		}
+		spec.AuthCredentials[name] = request.Interpolate(credential, envVars)
+		if host, other := OtherHost(home, spec.BaseURL, spec.Path); other && !chosen {
+			withheld[name] = host
+		}
 	}
-	return spec, schemes, nil
+	own := req.Collection == nil || req.Collection.Spec != ""
+	if own {
+		for name, scheme := range req.Schemes {
+			add(name, scheme, req.Credentials[name], spec.BaseURL, chosen)
+		}
+	}
+	if req.Collection == nil {
+		return withheld
+	}
+	for name, scheme := range req.Global.Schemes {
+		declared, ok := spec.SecuritySchemes[name]
+		switch {
+		case !ok:
+			add(name, scheme, req.Global.Credentials[name], req.Global.baseURL, chosen)
+		// The collection's own scheme of that name is what was meant, so this
+		// is no choice to send the main API's credential elsewhere.
+		case req.Credentials[name] == "" && SameScheme(declared, scheme):
+			add(name, scheme, req.Global.Credentials[name], req.Global.baseURL, false)
+		}
+	}
+	return withheld
 }
 
 // OtherHost reports whether a request leaves the server at home, and for
