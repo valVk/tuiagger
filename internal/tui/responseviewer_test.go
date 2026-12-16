@@ -240,7 +240,7 @@ func TestResponseViewerRenderCurlContentPreservedInOrder(t *testing.T) {
 
 // TestResponseViewerRenderCurlSectionLayout matches a user request: curl
 // gets its own section — a blank separator, a "CURL" heading (with a
-// "C: yank curl" hint, matching the RESPONSE/REQUEST status line's own
+// "Y: yank curl" hint, matching the RESPONSE/REQUEST status line's own
 // pattern), a rule, then the syntax-colored command — instead of a single
 // dim "curl: ..." line glued directly to whatever precedes it.
 func TestResponseViewerRenderCurlSectionLayout(t *testing.T) {
@@ -264,7 +264,7 @@ func TestResponseViewerRenderCurlSectionLayout(t *testing.T) {
 	if lines[headingIdx-1] != "" {
 		t.Errorf("expected a blank line directly before the CURL heading, got %q", lines[headingIdx-1])
 	}
-	if !strings.Contains(lines[headingIdx], "C: yank curl") {
+	if !strings.Contains(lines[headingIdx], "Y: yank curl") {
 		t.Errorf("expected the CURL heading to show the yank-curl hint, got %q", lines[headingIdx])
 	}
 	if !strings.Contains(lines[headingIdx+1], "───") {

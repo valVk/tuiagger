@@ -39,7 +39,7 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 	// The edit state stays mutable while the request runs.
 	override.Params = maps.Clone(override.Params)
 
-	spec, server := m.specOf(ep.CollectionID)
+	spec, owner := m.specOf(ep.CollectionID)
 	req := runner.Request{
 		Name:         endpointKey(ep),
 		Method:       string(ep.Method),
@@ -51,11 +51,9 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 		Body:         override.Body,
 		ContentType:  override.ContentType,
 		Accept:       m.acceptFor(ep),
-		Servers:      spec.Spec.Servers,
-		Server:       server,
 		CollectionID: ep.CollectionID,
 		Public:       isPublic(ep.Operation),
-		Security:     ep.Operation.Security,
+		Security:     spec.Spec.EffectiveSecurity(ep.Operation.Security),
 		Extras:       override.Extras,
 	}
 	if override.OverridePath != "" {
@@ -64,11 +62,9 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 	if override.OverrideMethod != "" {
 		req.Method = override.OverrideMethod
 	}
-	if len(ep.Operation.Servers) > 0 {
+	req.Servers, req.Server = runner.Servers(spec.Spec, owner)
+	if hasOwnServer(ep, owner) {
 		req.Servers, req.Server = ep.Operation.Servers, 0
-	}
-	if req.Security == nil { // an empty list means "no auth", not "inherit"
-		req.Security = spec.Spec.Security
 	}
 	if spec.Spec.Components != nil {
 		req.Schemes = spec.Spec.Components.SecuritySchemes
@@ -88,6 +84,12 @@ func (m Model) executeWithOverride(ep *openapi.ParsedEndpoint, override storage.
 
 	store := m.Store
 	return m.start(endpointItemID(ep), req, func() error { return saveOverride(store, ep, override) })
+}
+
+// hasOwnServer reports whether an operation goes to a server of its own in
+// the spec. One the user added and selected is meant for all operations.
+func hasOwnServer(ep *openapi.ParsedEndpoint, owner *storage.Collection) bool {
+	return len(ep.Operation.Servers) > 0 && (owner == nil || owner.CustomServer == "")
 }
 
 // isPublic reports whether the spec says an operation needs no credentials,

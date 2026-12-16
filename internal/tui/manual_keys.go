@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"strings"
-
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
@@ -13,7 +11,8 @@ import (
 // then headersFocused (swallows everything, HeadersSection's own useInput
 // handles it), then bodyTabFocused, then the top-level m/p/e/s/D/Esc
 // bindings, then — falling through all of the above — PARAMETERS is the
-// default focus.
+// default focus. Unlike there, those bindings and the response's keys work in
+// every section.
 func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.Manual.ShowSaveDialog {
 		return m.handleSaveDialogKey(msg)
@@ -36,6 +35,12 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var done bool
 		if m, done = m.formScrollKey(key); done {
 			return m, nil
+		}
+		if next, cmd, handled := m.handleManualFormKey(key); handled {
+			return next, cmd
+		}
+		if next, cmd, handled := m.handleFormViewerKey(key, m.Manual.BodyFocused); handled {
+			return next, cmd
 		}
 	}
 	if m.Manual.HeaderTable.Editing {
@@ -63,10 +68,9 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.Manual.BodyFocused {
 		switch key {
-		case "i":
+		case "i", "a":
 			m.Manual.EditingBody = true
-			m.Manual.BodyInput = setBodyValue(m.Manual.BodyInput, m.Manual.Body)
-			m.Manual.BodyInput.Focus()
+			m.Manual.BodyInput = startBodyInsert(m.Manual.BodyInput, m.Manual.Body, key)
 		case "j", "down":
 			// Mirrors try-it-out's handleBodyFocusedKey: scrolls past the
 			// BODY box (e.g. to reach a response below it, or see the rest
@@ -88,7 +92,7 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "esc":
 			m.Manual.BodyFocused = false
-		case "ctrl+e":
+		case "E":
 			return m, editBodyCmd(m.Manual.Body, manualSelectedContentType(m.Manual.ContentTypeTab))
 		case "c":
 			m.Manual.ContentTypeTab = manualContentTypeCycle().Next(m.Manual.ContentTypeTab)
@@ -99,51 +103,8 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleManualParamEditKey(msg, headerParams, params)
 	}
 
-	next, cmd, handled := m.handleViewerKey(key)
-	if handled {
-		if strings.Contains("JKGv", key) {
-			next = next.showResponse()
-		}
-		return next, cmd
-	}
-	m = next
-
-	// Top-level actions work regardless of focus, matching
-	// useManualPanelKeyboard.ts's 'm'/'p' bindings and useAppKeyboard.ts's
-	// 'e'/'s'/Esc handlers for manual mode.
-	switch key {
-	case "esc":
+	if key == "esc" {
 		return m.exitManual(), nil
-	case "m":
-		idx := indexOfMethod(m.Manual.Method)
-		m.Manual.Method = httpMethods[(idx+1)%len(httpMethods)]
-		return m, nil
-	case "p":
-		m.Manual.EditingPath = true
-		m.Manual.PathInput.SetValue(m.Manual.Path)
-		m.Manual.PathInput.Focus()
-		return m, nil
-	case "e":
-		if m.Manual.Path == "" {
-			return m, nil
-		}
-		return m.manualExecute()
-	case "a":
-		m.Manual.AuthForm = newAuthForm(m.Manual.Auth, m.schemesFor(m.Manual.CollectionID))
-		return m, nil
-	case "P":
-		return m, pasteCurlCmd
-	case "<", ">":
-		return m, m.editScriptCmd(key)
-	case "s":
-		m.Manual.ShowSaveDialog = true
-		m.Manual.SaveDialog = newSaveDialogState(m.saveTargets(), m.Manual)
-		return m, nil
-	case "D":
-		if m.Manual.EditingRequest != nil {
-			return m.confirmDeleteRequest(m.Manual.EditingRequest), nil
-		}
-		return m, nil
 	}
 
 	// Default focus: PARAMETERS. 'k' at row 0 moves up into HEADERS; 'j'
@@ -167,9 +128,12 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.Manual.HeaderTable.Cursor = len(headerParams)
 		}
 		return m, nil
-	case "i":
-		return m.enterManualParamEdit(params), nil
-	case "d":
+	case "i", "a", "o":
+		if key == "o" {
+			m.Manual.ParamCursor = len(params)
+		}
+		return m.enterManualParamEdit(params, key), nil
+	case " ":
 		if m.Manual.ParamCursor < len(params) {
 			params[m.Manual.ParamCursor].Enabled = !params[m.Manual.ParamCursor].Enabled
 			m.Manual.Params = mergeCustomParams(headerParams, params)
@@ -195,6 +159,38 @@ func (m Model) handleManualKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+// handleManualFormKey handles the keys that belong to the whole form, in
+// whichever section the cursor is.
+func (m Model) handleManualFormKey(key string) (next Model, cmd tea.Cmd, handled bool) {
+	switch key {
+	case "m":
+		idx := indexOfMethod(m.Manual.Method)
+		m.Manual.Method = httpMethods[(idx+1)%len(httpMethods)]
+		if !request.AllowsBody(m.Manual.Method) {
+			m.Manual.BodyFocused = false
+		}
+	case "p":
+		m.Manual.EditingPath = true
+		m.Manual.PathInput = startInsert(m.Manual.PathInput, m.Manual.Path, "a")
+	case "e":
+		if m.Manual.Path != "" {
+			m, cmd = m.manualExecute()
+		}
+	case "A":
+		m.Manual.AuthForm = newAuthForm(m.Manual.Auth, m.schemesFor(m.Manual.CollectionID))
+	case "P":
+		cmd = pasteCurlCmd
+	case "<", ">":
+		cmd = m.editScriptCmd(key)
+	case "s":
+		m.Manual.ShowSaveDialog = true
+		m.Manual.SaveDialog = newSaveDialogState(m.saveTargets(), m.Manual)
+	default:
+		return m, nil, false
+	}
+	return m, cmd, true
 }
 
 func (m Model) handleManualPathKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -225,14 +221,14 @@ func (m Model) handleManualBodyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m Model) enterManualParamEdit(params []storage.CustomParameter) Model {
+func (m Model) enterManualParamEdit(params []storage.CustomParameter, key string) Model {
 	if m.Manual.ParamCursor < len(params) {
 		p := params[m.Manual.ParamCursor]
 		m.Manual.ParamAddNew = false
-		m.Manual.HeaderTable = m.Manual.HeaderTable.enterParamRowEdit(p.Name, p.Value)
+		m.Manual.HeaderTable = m.Manual.HeaderTable.enterParamRowEdit(p.Name, p.Value, key)
 	} else {
 		m.Manual.ParamAddNew = true
-		m.Manual.HeaderTable = m.Manual.HeaderTable.enterParamRowEdit("", "")
+		m.Manual.HeaderTable = m.Manual.HeaderTable.enterParamRowEdit("", "", key)
 		m.Manual.NewParamIn = "query"
 	}
 	m.Manual.ParamEditing = true

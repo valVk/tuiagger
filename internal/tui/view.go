@@ -156,7 +156,7 @@ func (m Model) renderHeader() string {
 	}
 	// The server of what is selected: a collection has its own.
 	id := m.currentCollectionID()
-	if spec, _ := m.specOf(id); spec != nil && len(spec.Spec.Servers) > 0 {
+	if spec, owner := m.specOf(id); spec != nil && (len(spec.Spec.Servers) > 0 || owner != nil && owner.CustomServer != "") {
 		right += dimStyle.Render("server: ") + cyanStyle.Render(m.baseURL(id))
 	}
 
@@ -176,37 +176,36 @@ func (m Model) renderHeader() string {
 }
 
 func (m Model) renderStatusBar() string {
-	staticHints := []hint{{"q", "quit"}, {"i", "info"}, {"?", "help"}, {"Ctrl+r", "reload"}}
+	staticHints := []hint{{"q", "quit"}, {"?", "help"}}
 
-	// Matches StatusBar.tsx's getDynamicShortcuts exactly — a curated
-	// subset, not every bound key (e.g. no 'd'/'c'/'x'/'g' here; those
-	// hints live next to the row they act on instead, per that file's own
-	// "avoid duplicating a hint that's already visible" comment).
+	// A curated subset of the keys of the focused panel; hints for single
+	// rows and sections stand next to them instead.
 	var dynamicHints []hint
 	switch {
-	case m.Mode == ModeManual:
-		// Matches StatusBar.tsx's manual-mode hints, minus its stale 'a:add
-		// param' entry — no 'a' key exists in either app (help.go dropped
-		// the same dead hint earlier this session; see HANDOFF.md).
-		dynamicHints = []hint{
-			{"p", "path"}, {"m", "method"}, {"e", "execute"},
-			{"s", "save"}, {"Esc", "cancel"}, {"a", "auth"}, {"P", "paste curl"}, {"D", "delete"},
-		}
+	case m.inInsertMode():
+		staticHints = nil
+		dynamicHints = []hint{{"Esc", "done"}}
 	case m.Mode == ModeRenameTag || m.Mode == ModeCollectionPrompt || m.CollectionAuth.Form.Active:
+		staticHints = nil
 		dynamicHints = []hint{{"Enter", "save"}, {"Esc", "cancel"}}
-	case m.Mode == ModeTryIt:
+	case m.ShowInfo || m.ShowSchemas || m.ShowHistory || m.ShowHelp:
+		staticHints = staticHints[:1]
+		dynamicHints = []hint{{"Esc", "close"}}
+	case m.Mode == ModeManual:
+		staticHints = staticHints[:1]
 		dynamicHints = []hint{
-			{"j/k", "navigate"}, {"i", "edit"}, {"Esc", "done/cancel"},
-			{"e", "execute"}, {"m", "method"}, {"p", "path"}, {"r", "reset"},
+			{"j/k", "navigate"}, {"i", "edit"}, {"e", "execute"}, {"s", "save"}, {"Esc", "cancel"},
+			{"p", "path"}, {"m", "method"}, {"A", "auth"}, {"P", "paste curl"},
 		}
-	case m.ActivePanel == PanelRight:
+	case m.Mode == ModeTryIt:
+		staticHints = staticHints[:1]
 		dynamicHints = []hint{
-			{"h/l", "panels"}, {"j/k", "scroll"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
+			{"j/k", "navigate"}, {"i", "edit"}, {"e", "execute"}, {"Esc", "back"},
+			{"p", "path"}, {"m", "method"}, {"r", "reset"},
 		}
 	default:
-		dynamicHints = []hint{
-			{"h/l", "panels"}, {"j/k", "navigate"}, {"f", "find"}, {"I", "import"}, {"S", "schemas"}, {"H", "history"}, {"[", "wide"}, {"t", "try it"}, {"m", "manual"},
-		}
+		staticHints = append(staticHints, hint{",", "info"}, hint{"Ctrl+r", "reload"})
+		dynamicHints = m.browseHints()
 	}
 
 	position := fmt.Sprintf("%d/%d", m.safeLeftIndex()+1, len(m.FlatList))
@@ -220,7 +219,7 @@ func (m Model) renderStatusBar() string {
 		BorderForeground(inactiveBorderColor)
 
 	if m.Viewer.Prompt != promptNone {
-		return style.Render(ansi.Truncate(m.Viewer.promptView(), max(m.Width-4, 1), ""))
+		return style.Render(ansi.Truncate(m.Viewer.promptView(max(m.Width-4, 1)), max(m.Width-4, 1), ""))
 	}
 	if m.DeleteConfirm != nil {
 		return style.Render(yellowStyle.Render(ansi.Truncate(m.deleteQuestion(), max(m.Width-4, 4), "..")))
@@ -234,6 +233,9 @@ func (m Model) renderStatusBar() string {
 	}
 
 	left := renderHints(staticHints)
+	if m.inInsertMode() {
+		left = greenBoldStyle.Render("-- INSERT --")
+	}
 	tail := dimStyle.Render(fmt.Sprintf("  %s  %dx%d", position, m.Width, m.Height))
 	// Drop hints that don't fit: a wrapped status bar makes the whole view
 	// one row too tall. '?' lists every key anyway.
@@ -244,6 +246,39 @@ func (m Model) renderStatusBar() string {
 	right := renderHints(dynamicHints) + tail
 	gap := max(avail-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	return style.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, max(avail, 1), ""))
+}
+
+// browseHints lists the most useful keys of the focused panel for the
+// selected row.
+func (m Model) browseHints() []hint {
+	item := m.selectedItem()
+	if item == nil {
+		return []hint{{"o", "new collection"}, {"I", "import"}, {"m", "new request"}}
+	}
+	var hints []hint
+	switch item.Type {
+	case ItemEndpoint:
+		hints = []hint{{"t", "try it"}, {"e", "execute"}}
+	case ItemSavedRequest:
+		hints = []hint{{"e", "execute"}, {"i", "edit"}}
+	case ItemCollection:
+		hints = []hint{{"A", "auth"}, {"V", "variables"}}
+	}
+	if m.ActivePanel == PanelRight {
+		hints = append([]hint{{"h", "list"}, {"j/k", "scroll"}}, hints...)
+		if m.viewerShown() {
+			hints = append(hints, hint{"/", "find"})
+		}
+		return append(hints, hint{"m", "new request"}, hint{"[", "wide"})
+	}
+	hints = append([]hint{{"l", "details"}, {"j/k", "navigate"}, {"/", "find"}}, hints...)
+	if item.Type == ItemSavedRequest || m.canRename(*item) {
+		hints = append(hints, hint{"x", "delete"})
+	}
+	if m.canRename(*item) {
+		hints = append(hints, hint{"R", "rename"})
+	}
+	return append(hints, hint{"m", "new request"}, hint{"o", "new collection"}, hint{"I", "import"}, hint{"S", "schemas"}, hint{"H", "history"}, hint{"[", "wide"})
 }
 
 func (m Model) renderRightPanel(height, width int) string {
@@ -393,7 +428,7 @@ func renderParamRow(s paramRowState, width int) []string {
 		pad := strings.Repeat(" ", max(paramValueWidth-ansi.StringWidth(plain), 0))
 		valueCell = dimStyle.Render("< ") + cyanStyle.Render(current) + dimStyle.Render(" >") + pad
 	case s.editing && !s.disabled:
-		valueCell = padRight(truncateTS(s.editingView, paramValueWidth), paramValueWidth)
+		valueCell = padRight(s.editingView, paramValueWidth)
 	default:
 		valueStyle := lipgloss.NewStyle().Foreground(color2xx) // green
 		switch {
@@ -484,7 +519,7 @@ func (m Model) renderResponseBlock(width int) []string {
 
 // renderResponseTabs matches ResponsesSection.tsx: "Responses" (not
 // "RESPONSES" — TS itself is inconsistent about heading case across
-// sections, replicated as-is), a "/:next" hint when active with more than
+// sections, replicated as-is), a "Tab:next" hint when active with more than
 // one status code, and — matching the TS ternary exactly — only the
 // *active* tab gets its status color; inactive tabs render in the default
 // terminal foreground, not dimmed or status-colored.
@@ -503,7 +538,7 @@ func renderResponseTabs(op *openapi.Operation, activeTab int, active bool, accep
 
 	heading := boldStyle.Render("Responses")
 	if active && len(codes) > 1 {
-		heading += dimStyle.Render(" /:next")
+		heading += dimStyle.Render(" Tab:next")
 	}
 
 	var tabLine strings.Builder

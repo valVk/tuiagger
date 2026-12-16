@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/bodyformat"
 	"github.com/valVK/tuiagger/internal/openapi"
 )
@@ -35,7 +36,7 @@ func (m Model) renderTryItBodySection(op *openapi.Operation, width int) []string
 			}
 			line := dimStyle.Render("example: ") + label
 			if m.TryIt.BodyFocused {
-				line += dimStyle.Render("  x:next")
+				line += dimStyle.Render("  n: next")
 			}
 			lines = append(lines, line)
 		}
@@ -107,7 +108,7 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 	}
 	header += dimStyle.Render(" (m)") + " "
 	if m.TryIt.EditingPath {
-		header += m.TryIt.PathInput.View()
+		header += inputView(m.TryIt.PathInput, width-ansi.StringWidth(header))
 	} else {
 		pathStyle := boldStyle
 		if pathModified {
@@ -139,6 +140,9 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 		lines = append(lines, renderMarkdown(op.Description, width)...)
 	}
 
+	if auth := m.describeSecurity(ep); auth != "" {
+		lines = append(lines, dimStyle.Render("auth: ")+auth)
+	}
 	lines = append(lines, renderExtras(m.TryIt.Extras)...)
 
 	// Matches ParametersSection.tsx: this section (header, hints, column
@@ -150,11 +154,11 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 	// and any way to add a custom query/path param for such endpoints.
 	params := sortedParameters(op.Parameters)
 	headerParams, custom := splitCustomParams(m.TryIt.CustomParams)
-	widgets := paramEditWidgets{Field: m.TryIt.HeaderTable.ParamField, NameInput: m.TryIt.HeaderTable.NameInput, ValueInput: m.TryIt.HeaderTable.ValueInput, NewParamIn: m.TryIt.NewParamIn}
+	widgets := paramEditWidgets{Field: m.TryIt.HeaderTable.ParamField, NameInput: m.TryIt.HeaderTable.NameInput, ValueInput: m.TryIt.HeaderTable.ValueInput, NewParamIn: m.TryIt.NewParamIn, Width: width}
 
 	// HeadersSection.tsx renders above ParametersSection, matching TS's
 	// stacked focus order (up from PARAMETERS row 0 enters HEADERS).
-	headersLines, headerCursorLine := renderHeadersSection(headerParams, m.TryIt.HeaderTable.Cursor, m.TryIt.HeaderTable.Focused, m.TryIt.HeaderTable.Editing, m.TryIt.HeaderTable.ParamField, m.TryIt.HeaderTable.NameInput, m.TryIt.HeaderTable.ValueInput)
+	headersLines, headerCursorLine := renderHeadersSection(headerParams, m.TryIt.HeaderTable.Cursor, m.TryIt.HeaderTable.Focused, m.TryIt.HeaderTable.Editing, m.TryIt.HeaderTable.ParamField, m.TryIt.HeaderTable.NameInput, m.TryIt.HeaderTable.ValueInput, width)
 	lines = append(lines, "")
 	headersStart := len(lines)
 	lines = append(lines, headersLines...)
@@ -165,7 +169,7 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 	// Matches ParametersSection.tsx's hint line exactly: one uniformly-dim
 	// string (not per-key cyan highlighting like renderHints), "toggle" not
 	// "disable", " | "-separated.
-	lines = append(lines, "", boldStyle.Render("PARAMETERS")+dimStyle.Render(" j/k: move | i: edit | d: toggle | x: del | c: type"))
+	lines = append(lines, "", boldStyle.Render("PARAMETERS")+dimStyle.Render(" j/k: move | i: edit | o: add | Space: toggle | x: del | c: type"))
 	lines = append(lines, paramTableHeader())
 	lines = append(lines, dimStyle.Render(strings.Repeat("─", width)))
 	// paramsActive matches manual_render.go's own paramsActive gate — a
@@ -180,7 +184,7 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 		editing := selected && m.TryIt.ParamEditing
 		editingView := ""
 		if editing {
-			editingView = m.TryIt.HeaderTable.ValueInput.View()
+			editingView = paramValueView(m.TryIt.HeaderTable.ValueInput, width)
 		}
 		if selected {
 			cursorLine = len(lines)
@@ -216,7 +220,7 @@ func (m Model) renderTryItLines(ep *openapi.ParsedEndpoint, width int) ([]string
 
 	// Matches ResponsesSection.tsx's isActive={isActive && !isTryItMode} —
 	// this section is never "active" while in try-it-out mode, so its
-	// '/:next' hint and per-tab status color never show here.
+	// 'Tab:next' hint and per-tab status color never show here.
 	lines = append(lines, renderResponseTabs(op, m.ResponseTab, false, m.acceptFor(ep))...)
 	lines = append(lines, m.renderResponseBlock(width)...)
 

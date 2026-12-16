@@ -13,7 +13,7 @@ import (
 // security schemes).
 func gotoInfoSection(m Model, section infoSection) Model {
 	if !m.ShowInfo {
-		m = step(m, "i")
+		m = step(m, ",")
 	}
 	for i := 0; i < 5 && m.Info.Section != section; i++ {
 		m = step(m, "tab")
@@ -44,6 +44,42 @@ func TestAuthEditSetsCredentialViaEnter(t *testing.T) {
 	}
 	if got := m.Store.LoadAuth().Credentials[names[0]]; got != "sekret-token" {
 		t.Errorf("expected credential persisted, got %q", got)
+	}
+}
+
+func TestAuthClearCredential(t *testing.T) {
+	m := modelWithStore(t)
+	names := authSchemeNames(m.Spec)
+	if len(names) < 2 {
+		t.Fatal("fixture needs two security schemes")
+	}
+	m = gotoInfoSection(m, infoAuth)
+	m = step(m, "x")
+	if m.Info.Auth.Clearing != "" {
+		t.Error("asks to clear a credential that is not set")
+	}
+	for _, name := range names[:2] {
+		if err := m.Store.SetCredential(name, "secret"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m = step(m, "x")
+	if !strings.Contains(stripANSI(m.View()), "Clear the credential of "+names[0]+"? y / n") {
+		t.Error("no question shown")
+	}
+	m = step(m, "esc")
+	if !m.ShowInfo || m.Info.Auth.Clearing != "" || m.Store.LoadAuth().Credentials[names[0]] != "secret" {
+		t.Error("Esc should only dismiss the question")
+	}
+
+	m = step(step(m, "x"), "y")
+	creds := m.Store.LoadAuth().Credentials
+	if _, ok := creds[names[0]]; ok || creds[names[1]] != "secret" {
+		t.Errorf("only %s should be cleared, got %v", names[0], creds)
+	}
+	if m.Info.Auth.Clearing != "" || !strings.Contains(stripANSI(m.View()), "not set") {
+		t.Error("the cleared credential is still shown")
 	}
 }
 
@@ -98,7 +134,7 @@ func TestEnvironmentAddActivateDelete(t *testing.T) {
 		t.Fatalf("expected to reach Environments section")
 	}
 
-	m = step(m, "n")
+	m = step(m, "o")
 	if !m.Info.Environments.AddingEnv {
 		t.Fatalf("expected 'n' to start adding an environment")
 	}
@@ -138,7 +174,7 @@ func TestEnvironmentVariableAddEditDelete(t *testing.T) {
 	}
 	m = gotoInfoSection(m, infoEnvironments)
 
-	m = step(m, "e") // enter edit view for the (only, selected) environment
+	m = step(m, "i") // enter edit view for the (only, selected) environment
 	if m.Info.Environments.SubView != envViewEdit {
 		t.Fatalf("expected 'e' to enter variable-edit view")
 	}
@@ -159,7 +195,7 @@ func TestEnvironmentVariableAddEditDelete(t *testing.T) {
 
 	// Edit the existing row back to cursor 0 and re-edit its value.
 	m.Info.Environments.VarCursor = 0
-	m = step(m, "i")
+	m = step(m, "a")
 	if m.Info.Environments.IsNewVar || m.Info.Environments.EditingKey != "API_KEY" {
 		t.Fatalf("expected to edit the existing API_KEY row, got IsNewVar=%v EditingKey=%q", m.Info.Environments.IsNewVar, m.Info.Environments.EditingKey)
 	}
@@ -172,7 +208,7 @@ func TestEnvironmentVariableAddEditDelete(t *testing.T) {
 	}
 
 	m.Info.Environments.VarCursor = 0
-	m = step(m, "x")
+	m = step(m, "x", "y")
 	vars = m.Store.LoadEnvironments().Environments[0].Variables
 	if len(vars) != 0 {
 		t.Errorf("expected variable deleted, got %+v", vars)
@@ -197,7 +233,7 @@ func TestEnvironmentVarTableRendersViaFullView(t *testing.T) {
 		t.Fatal(err)
 	}
 	m = gotoInfoSection(m, infoEnvironments)
-	m = step(m, "e") // enter variable-edit view
+	m = step(m, "i") // enter variable-edit view
 
 	out := m.View()
 	if !strings.Contains(out, "API_KEY") || !strings.Contains(out, "topsecret") {

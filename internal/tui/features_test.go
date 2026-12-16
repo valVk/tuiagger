@@ -56,7 +56,7 @@ func runeKey(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: [
 func TestSearchFiltersAndRestores(t *testing.T) {
 	m := sizedModel(t)
 	total := len(m.FlatList)
-	m = typeText(step(m, "f"), "post user")
+	m = typeText(step(m, "/"), "post user")
 	if !m.Search.Typing || len(m.FlatList) == 0 {
 		t.Fatalf("expected results while typing, got %+v", m.FlatList)
 	}
@@ -83,11 +83,11 @@ func TestSearchFiltersAndRestores(t *testing.T) {
 		t.Errorf("selection lost after clearing the search: %+v", got)
 	}
 
-	m = typeText(step(m, "f"), "zzzz")
+	m = typeText(step(m, "/"), "zzzz")
 	if !strings.Contains(m.View(), "no matches") {
 		t.Error("expected a no-matches message")
 	}
-	step(m, "down", "up", "enter", "j", "k", "enter", "t", "e", "x", "c") // must not panic on an empty list
+	step(m, "down", "up", "enter", "j", "k", "enter", "t", "e", "+", "-", "x", "i") // must not panic on an empty list
 }
 
 func TestSchemaBrowser(t *testing.T) {
@@ -95,7 +95,7 @@ func TestSchemaBrowser(t *testing.T) {
 	if !m.ShowSchemas || !strings.Contains(m.View(), "SCHEMAS") {
 		t.Fatal("expected the schema browser")
 	}
-	m = typeText(step(m, "f"), "pet")
+	m = typeText(step(m, "/"), "pet")
 	if out := ansi.Strip(m.View()); !strings.Contains(out, "photoUrls") {
 		t.Errorf("expected Pet's outline, got:\n%s", out)
 	}
@@ -144,10 +144,97 @@ components: {securitySchemes: {tok: {type: http, scheme: bearer}}}
 	if auth != "" {
 		t.Errorf("credentials sent to a public operation: %q", auth)
 	}
-	m = step(m, "j")
+	m = step(m, "h", "j")
 	press(m, runeKey('e'))
 	if auth != "Bearer S3" {
 		t.Errorf("got %q", auth)
+	}
+}
+
+// Many specs describe their schemes but not which operations need them.
+func TestCredentialIsSentIfTheSpecDoesNotSay(t *testing.T) {
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { auth = r.Header.Get("Authorization") }))
+	defer srv.Close()
+	m := specModel(t, srv.Client(), `servers: [{url: '`+srv.URL+`'}]
+paths:
+  /a: {get: {responses: {'200': {description: ok}}}}
+  /open: {get: {security: [], responses: {'200': {description: ok}}}}
+components: {securitySchemes: {cert: {type: mutualTLS}, key: {type: apiKey, in: header, name: X-Key}, tok: {type: http, scheme: bearer}}}
+`)
+	m = press(step(m, "enter", "j"), runeKey('e'))
+	if auth != "" {
+		t.Errorf("sent %q without a credential", auth)
+	}
+	m.Store.SetCredential("tok", "T1")
+	if out := screen(step(m, "t")); !strings.Contains(out, "tok (set)") {
+		t.Errorf("try-it-out does not show the auth:\n%s", out)
+	}
+	if m = press(m, runeKey('e')); auth != "Bearer T1" || !strings.Contains(m.Viewer.curl(), "Authorization: Bearer T1") {
+		t.Errorf("sent %q, curl %q", auth, m.Viewer.curl())
+	}
+	if press(step(m, "h", "j"), runeKey('e')); auth != "" {
+		t.Errorf("sent %q to an operation documented as public", auth)
+	}
+}
+
+// Some APIs exchange a key and a secret for the token of all other requests.
+func TestTokenExchangeEndpoint(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"token": "JWT"}`)
+	}))
+	defer srv.Close()
+	m := specModel(t, srv.Client(), `servers: [{url: '`+srv.URL+`'}]
+paths:
+  /auth/token: {get: {security: [{apiKeyAuth: [], apiKeyTokenAuth: []}], responses: {'200': {description: ok}}}}
+  /deals: {get: {security: [{bearerAuth: [], apiKeyAuth: []}], responses: {'200': {description: ok}}}}
+components: {securitySchemes: {
+  bearerAuth: {type: http, scheme: bearer},
+  apiKeyAuth: {type: apiKey, in: header, name: x-api-key},
+  apiKeyTokenAuth: {type: apiKey, in: header, name: Authorization}}}
+`)
+	m.Store.AddEnvironment("dev")
+	m.Store.SetActiveEnvironment("dev")
+	m.Store.SetCredential("apiKeyAuth", "KEY")
+	m.Store.SetCredential("apiKeyTokenAuth", "SECRET")
+	m.Store.SetCredential("bearerAuth", "{{token}}")
+	m = press(step(m, "enter", "j"), runeKey('e'))
+	if got.Get("X-Api-Key") != "KEY" || got.Get("Authorization") != "SECRET" {
+		t.Errorf("exchange sent %v", got)
+	}
+	m = step(typeText(step(m, "J", "="), "token"), "enter")
+	press(step(m, "h", "j"), runeKey('e'))
+	if got.Get("X-Api-Key") != "KEY" || got.Get("Authorization") != "Bearer JWT" {
+		t.Errorf("after the exchange sent %v", got)
+	}
+
+	m.Store.UpdateCollection("", func(c *storage.Collection) {
+		c.Auth = &storage.RequestAuth{Type: storage.AuthBearer, Value: "OTHER"}
+	})
+	m = m.refreshSavedRequests()
+	m.Width, m.Height = 200, 40
+	if out := screen(step(m, "g")); !strings.Contains(out, "instead of apiKeyAuth (set) + apiKeyTokenAuth (set)") {
+		t.Errorf("the replaced auth is not shown:\n%s", out)
+	}
+}
+
+func TestServerVariableMayDifferFromTheSpecsList(t *testing.T) {
+	m := specModel(t, nil, `servers: [{url: 'https://{environment}.example.com', variables: {environment: {default: apiqa, enum: [apiqa, apidev]}}}]
+paths:
+  /x: {get: {responses: {'200': {description: ok}}}}
+`)
+	m.Store.AddEnvironment("dev")
+	m.Store.SetActiveEnvironment("dev")
+	m.Store.SetEnvironmentVariable("dev", "environment", "dev29.api")
+	if got := m.baseURL(""); got != "https://dev29.api.example.com" {
+		t.Errorf("base URL %q", got)
+	}
+	m.Width, m.Height = 140, 40
+	if out := screen(step(m, ",")); !strings.Contains(out, "{environment} = dev29.api  not listed in the spec: apiqa | apidev") {
+		t.Errorf("servers:\n%s", out)
 	}
 }
 
@@ -192,7 +279,7 @@ func TestExamplesCycleInBody(t *testing.T) {
 		if !m.TryIt.BodyFocused {
 			m = step(m, "j")
 		}
-		m = step(m, "x")
+		m = step(m, "n")
 	}
 }
 
@@ -255,8 +342,8 @@ func TestExternalEditorRoundTrip(t *testing.T) {
 	if !m.TryIt.BodyFocused {
 		t.Fatal("setup: body not focused")
 	}
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlE}); cmd == nil {
-		t.Fatal("ctrl+e did nothing")
+	if _, cmd := m.Update(runeKey('E')); cmd == nil {
+		t.Fatal("E did nothing")
 	}
 	next, _ := m.Update(bodyEditedMsg{text: "edited"})
 	if got := next.(Model).TryIt.Body; got != "edited" {
@@ -281,7 +368,7 @@ func TestOAuthClientCredentials(t *testing.T) {
 	m := specModel(t, srv.Client(), `paths: {}
 components: {securitySchemes: {o: {type: oauth2, flows: {clientCredentials: {tokenUrl: '`+srv.URL+`', scopes: {read: r}}}}}}
 `)
-	m = step(m, "i", "tab", "o")
+	m = step(m, ",", "tab", "t")
 	if !m.Info.Auth.Form.Active || !strings.Contains(m.View(), srv.URL) {
 		t.Fatal("expected the token form with its destination")
 	}
@@ -318,7 +405,7 @@ func TestPanelsFillTheTerminalWidth(t *testing.T) {
 func TestInfoPopupFitsShortTerminal(t *testing.T) {
 	m := sizedModel(t)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
-	m = step(next.(Model), "i")
+	m = step(next.(Model), ",")
 	for _, heading := range []string{"SERVERS", "AUTH", "ENVIRONMENTS"} {
 		out := ansi.Strip(m.View())
 		if rows := strings.Count(out, "\n") + 1; rows != 24 {

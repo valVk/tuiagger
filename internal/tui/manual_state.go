@@ -101,7 +101,7 @@ func newManualState() manualState {
 	return manualState{
 		Method:     "GET",
 		NewParamIn: "query",
-		PathInput:  textinput.New(),
+		PathInput:  newTextInput(),
 		HeaderTable: headerTableState{
 			NameInput:  newCellInput(),
 			ValueInput: newCellInput(),
@@ -134,7 +134,7 @@ func (m Model) enterManual(state manualState) Model {
 }
 
 // enterManualEdit loads an existing saved request into the builder for
-// editing — matches useAppKeyboard.ts's 'E' handler.
+// editing.
 func (m Model) enterManualEdit(sr *storage.SavedRequest) Model {
 	state := newManualState().withRequest(sr.ManualRequestState)
 	state.EditingRequest = sr

@@ -120,7 +120,7 @@ func renderBodyBox(s bodyBoxState) []string {
 		// ("Body does not show the shortcut i if active"). Just "i: edit",
 		// not "| k: back to params" — a user found that half redundant/
 		// extra once shown alongside actual content.
-		content = append(strings.Split(s.Body, "\n"), dimStyle.Render("i: edit  Ctrl+e: $EDITOR"))
+		content = append(strings.Split(s.Body, "\n"), dimStyle.Render("i: edit  E: $EDITOR"))
 	default:
 		content = strings.Split(s.Body, "\n")
 	}

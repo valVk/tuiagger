@@ -161,7 +161,7 @@ func (m Model) enterTryIt() Model {
 	state.HeaderTable.ValueInput = newCellInput()
 	state.HeaderTable.NameInput = newCellInput()
 	state.NewParamIn = "query"
-	state.PathInput = textinput.New()
+	state.PathInput = newTextInput()
 	state.BodyInput = newBodyTextarea()
 
 	m.Mode = ModeTryIt
@@ -179,6 +179,7 @@ func (m Model) enterTryIt() Model {
 func newBodyTextarea() textarea.Model {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
+	ta.KeyMap = bodyKeyMap()
 	ta.SetHeight(10)
 	// bubbles/textarea's default FocusedStyle.CursorLine paints a
 	// full-width background behind whichever line the cursor sits on —
@@ -195,6 +196,17 @@ func newBodyTextarea() textarea.Model {
 	// clarifying the "extra line" was this, not the cursor-line
 	// background above).
 	ta.Prompt = ""
+	return ta
+}
+
+// startBodyInsert starts editing a body, at its start or end like
+// startInsert.
+func startBodyInsert(ta textarea.Model, value, key string) textarea.Model {
+	ta = setBodyValue(ta, value)
+	if key != "i" {
+		ta.SetValue(value) // leaves the cursor at the end
+	}
+	ta.Focus()
 	return ta
 }
 

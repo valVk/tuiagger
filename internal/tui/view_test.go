@@ -93,16 +93,16 @@ func TestResponsesHeadingMatchesTSCasingAndNextHint(t *testing.T) {
 	if !strings.Contains(inactiveOut, "Responses") {
 		t.Errorf("expected 'Responses' (TS casing, not 'RESPONSES'), got:\n%s", inactiveOut)
 	}
-	if strings.Contains(inactiveOut, "/:next") {
-		t.Errorf("expected no /:next hint while inactive, got:\n%s", inactiveOut)
+	if strings.Contains(inactiveOut, "Tab:next") {
+		t.Errorf("expected no Tab:next hint while inactive, got:\n%s", inactiveOut)
 	}
 
 	if len(item.Endpoint.Operation.Responses) < 2 {
-		t.Skip("endpoint doesn't have multiple response codes to test /:next")
+		t.Skip("endpoint doesn't have multiple response codes to test Tab:next")
 	}
 	activeOut := strings.Join(m.renderEndpointLines(item.Endpoint, true, 80), "\n")
-	if !strings.Contains(activeOut, "/:next") {
-		t.Errorf("expected /:next hint when active with multiple response codes, got:\n%s", activeOut)
+	if !strings.Contains(activeOut, "Tab:next") {
+		t.Errorf("expected Tab:next hint when active with multiple response codes, got:\n%s", activeOut)
 	}
 }
 

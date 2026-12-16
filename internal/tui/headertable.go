@@ -53,19 +53,16 @@ func (h headerTableState) handleFocusedKey(msg tea.KeyMsg, headers, others []sto
 	case "tab", "esc":
 		h.Focused = false
 		return h, nil, nil
-	case "i":
-		h.Editing = true
-		h.ParamField = "name"
-		if h.Cursor < len(headers) {
-			p := headers[h.Cursor]
-			h.NameInput.SetValue(p.Name)
-			h.ValueInput.SetValue(p.Value)
-		} else {
-			h.NameInput.SetValue("")
-			h.ValueInput.SetValue("")
+	case "i", "a", "o":
+		if msg.String() == "o" {
+			h.Cursor = len(headers)
 		}
-		h.NameInput.Focus()
-		h.ValueInput.Blur()
+		var p storage.CustomParameter
+		if h.Cursor < len(headers) {
+			p = headers[h.Cursor]
+		}
+		h = h.enterParamRowEdit(p.Name, p.Value, msg.String())
+		h.Editing = true
 		return h, nil, nil
 	case "x":
 		if h.Cursor < len(headers) {
@@ -78,7 +75,7 @@ func (h headerTableState) handleFocusedKey(msg tea.KeyMsg, headers, others []sto
 			return h, merged, nil
 		}
 		return h, nil, nil
-	case "d":
+	case " ":
 		if h.Cursor < len(headers) {
 			headers[h.Cursor].Enabled = !headers[h.Cursor].Enabled
 			return h, mergeCustomParams(headers, others), nil
@@ -89,17 +86,15 @@ func (h headerTableState) handleFocusedKey(msg tea.KeyMsg, headers, others []sto
 }
 
 // handleEditKey matches useHeadersNavigation.ts's insertMode branch: Tab
-// toggles name/value focus, Enter commits, Esc cancels — no enum/type
-// cycling, since header values are always plain strings.
+// toggles name/value focus, Enter and Esc commit — no enum/type cycling,
+// since header values are always plain strings. Esc drops a new row
+// without a name.
 //
 // Same nil-means-unchanged CustomParams convention as handleFocusedKey.
 func (h headerTableState) handleEditKey(msg tea.KeyMsg, headers, others []storage.CustomParameter) (headerTableState, []storage.CustomParameter, tea.Cmd) {
 	isAddNew := h.Cursor >= len(headers)
 
 	switch msg.String() {
-	case "esc":
-		h.Editing = false
-		return h, nil, nil
 	case "tab":
 		if h.ParamField == "name" {
 			h.ParamField = "value"
@@ -111,7 +106,7 @@ func (h headerTableState) handleEditKey(msg tea.KeyMsg, headers, others []storag
 			h.NameInput.Focus()
 		}
 		return h, nil, nil
-	case "enter":
+	case "enter", "esc":
 		if isAddNew {
 			name := strings.TrimSpace(h.NameInput.Value())
 			if name != "" {
@@ -124,6 +119,7 @@ func (h headerTableState) handleEditKey(msg tea.KeyMsg, headers, others []storag
 				h.Editing = false
 				return h, merged, nil
 			}
+			h.Editing = msg.String() != "esc"
 			return h, nil, nil
 		}
 		idx := h.Cursor
@@ -154,13 +150,13 @@ const (
 // In=="header", plus an always-present add-new row. Returns the rendered
 // lines and the line index of the current cursor row (for auto-scroll),
 // matching renderTryItLines's cursorLine convention.
-func renderHeadersSection(headers []storage.CustomParameter, cursor int, focused, editing bool, field string, nameInput, valueInput textinput.Model) ([]string, int) {
+func renderHeadersSection(headers []storage.CustomParameter, cursor int, focused, editing bool, field string, nameInput, valueInput textinput.Model, width int) ([]string, int) {
 	hint := ""
 	if focused {
 		if editing {
-			hint = " Tab: switch field | Enter: confirm | Esc: cancel"
+			hint = " Tab: switch field | Enter / Esc: done"
 		} else {
-			hint = " j/k: move | i: edit | d: toggle | x: del"
+			hint = " j/k: move | i: edit | o: add | Space: toggle | x: del"
 		}
 	}
 	lines := []string{
@@ -181,7 +177,7 @@ func renderHeadersSection(headers []storage.CustomParameter, cursor int, focused
 		}
 		var nameCell, valueCell string
 		if isEditingThis && field == "name" {
-			nameCell = padRight(nameInput.View(), headerNameWidth)
+			nameCell = padRight(inputView(nameInput, headerNameWidth-1), headerNameWidth)
 		} else {
 			nameStyle := lipgloss.NewStyle()
 			if selected {
@@ -194,7 +190,7 @@ func renderHeadersSection(headers []storage.CustomParameter, cursor int, focused
 			nameCell = nameStyle.Render(padRight(truncateTS(plain, headerNameWidth), headerNameWidth))
 		}
 		if isEditingThis && field == "value" {
-			valueCell = valueInput.View()
+			valueCell = inputView(valueInput, width-headerCursorWidth-headerNameWidth)
 		} else {
 			plain := h.Value
 			if plain == "" {
@@ -222,7 +218,7 @@ func renderHeadersSection(headers []storage.CustomParameter, cursor int, focused
 	case isAddingNew:
 		var nameCell, valueCell string
 		if field == "name" {
-			nameCell = padRight(nameInput.View(), headerNameWidth)
+			nameCell = padRight(inputView(nameInput, headerNameWidth-1), headerNameWidth)
 		} else {
 			plain := nameInput.Value()
 			if plain == "" {
@@ -231,7 +227,7 @@ func renderHeadersSection(headers []storage.CustomParameter, cursor int, focused
 			nameCell = cyanStyle.Render(padRight(truncateTS(plain, headerNameWidth), headerNameWidth))
 		}
 		if field == "value" {
-			valueCell = valueInput.View()
+			valueCell = inputView(valueInput, width-headerCursorWidth-headerNameWidth)
 		} else {
 			plain := valueInput.Value()
 			if plain == "" {
@@ -241,7 +237,7 @@ func renderHeadersSection(headers []storage.CustomParameter, cursor int, focused
 		}
 		lines = append(lines, addCursor+nameCell+valueCell)
 	case addSelected:
-		lines = append(lines, addCursor+cyanStyle.Render("[ i: add header ]"))
+		lines = append(lines, addCursor+cyanStyle.Render("[ o: add header ]"))
 	default:
 		lines = append(lines, addCursor+dimStyle.Render("[ + ]"))
 	}

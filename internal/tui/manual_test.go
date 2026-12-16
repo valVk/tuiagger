@@ -526,9 +526,9 @@ func TestSavedRequestAppearsInFlatListAndCanBeEditedAndDeleted(t *testing.T) {
 	}
 	m.LeftIndex = indexOf(m.FlatList, item)
 
-	m = step(m, "E")
+	m = step(m, "i")
 	if m.Mode != ModeManual || m.Manual.EditingRequest == nil {
-		t.Fatalf("expected 'E' to enter edit mode for the saved request")
+		t.Fatalf("expected 'i' to enter edit mode for the saved request")
 	}
 	if m.Manual.Path != "/ping" {
 		t.Errorf("expected editor preloaded with saved path, got %q", m.Manual.Path)
@@ -536,9 +536,9 @@ func TestSavedRequestAppearsInFlatListAndCanBeEditedAndDeleted(t *testing.T) {
 	m = step(m, "esc") // discard edit, back to browse
 
 	m.LeftIndex = indexOf(m.FlatList, findSavedRequestItem(m))
-	m = step(m, "D", "y")
+	m = step(m, "h", "x", "y")
 	if len(m.Store.LoadSavedRequests().Requests) != 0 {
-		t.Errorf("expected 'D' to delete the saved request")
+		t.Errorf("expected 'x' to delete the saved request")
 	}
 	if findSavedRequestItem(m) != nil {
 		t.Errorf("expected saved-request row gone from the flat list")
@@ -554,27 +554,26 @@ func indexOf(list []FlatListItem, item *FlatListItem) int {
 	return -1
 }
 
-func TestManualDeleteEditingRequestAsks(t *testing.T) {
+// Deleting changes the list, so it is done there.
+func TestBuilderDoesNotDeleteTheSavedRequest(t *testing.T) {
 	m := modelWithStore(t)
 	m = saveOneRequest(t, m, "Ping", "/ping")
-	item := findSavedRequestItem(m)
-	m.LeftIndex = indexOf(m.FlatList, item)
-	m = step(m, "E")
-	if m = step(m, "d"); len(m.Store.LoadSavedRequests().Requests) != 1 || m.DeleteConfirm != nil {
-		t.Fatal("d deletes the request")
+	m.LeftIndex = indexOf(m.FlatList, findSavedRequestItem(m))
+	m = step(m, "i", "x", "D")
+	if m.DeleteConfirm != nil || m.Mode != ModeManual {
+		t.Fatal("the builder offers to delete the request")
 	}
-	if m = step(m, "D"); !strings.Contains(screen(m), "Delete the saved request Ping? y / n") {
+	if m = step(m, "esc", "x"); m.DeleteConfirm != nil {
+		t.Error("the right panel offers to delete the request")
+	}
+	if m = step(m, "h", "x"); !strings.Contains(screen(m), "Delete the saved request Ping? y / n") {
 		t.Errorf("no question:\n%s", screen(m))
 	}
-	if m = step(m, "n"); m.Mode != ModeManual || len(m.Store.LoadSavedRequests().Requests) != 1 {
+	if m = step(m, "n"); len(m.Store.LoadSavedRequests().Requests) != 1 {
 		t.Fatal("n does not keep the request")
 	}
-	m = step(m, "D", "y")
-	if m.Mode != ModeBrowse {
-		t.Errorf("expected return to browse after deleting editing request")
-	}
-	if len(m.Store.LoadSavedRequests().Requests) != 0 {
-		t.Errorf("expected saved request deleted via manual-mode 'D'")
+	if m = step(m, "x", "y"); len(m.Store.LoadSavedRequests().Requests) != 0 {
+		t.Error("y does not delete the request")
 	}
 }
 
@@ -621,7 +620,7 @@ func TestRenameCustomTag(t *testing.T) {
 	}
 	m.LeftIndex = idx
 
-	m = step(m, "R")
+	m = step(m, "h", "R")
 	if m.Mode != ModeRenameTag {
 		t.Fatalf("expected ModeRenameTag after 'R' on a custom tag")
 	}
@@ -655,7 +654,7 @@ func TestDeleteCustomTagRequiresConfirmation(t *testing.T) {
 	}
 	m.LeftIndex = idx
 
-	m = step(m, "D")
+	m = step(m, "x")
 	if m.DeleteConfirm == nil || m.DeleteConfirm.TagName != "mytag" {
 		t.Fatalf("expected delete confirmation pending, got %v", m.DeleteConfirm)
 	}
@@ -668,7 +667,7 @@ func TestDeleteCustomTagRequiresConfirmation(t *testing.T) {
 	}
 
 	m.LeftIndex = idx
-	m = step(m, "D", "y")
+	m = step(m, "x", "y")
 	if m.isCustomTag("mytag") {
 		t.Errorf("expected tag deleted after 'y'")
 	}

@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/valVK/tuiagger/internal/jsonpath"
 	"github.com/valVK/tuiagger/internal/request"
@@ -37,7 +36,7 @@ func (m Model) handleViewerKey(key string) (next Model, cmd tea.Cmd, handled boo
 		return m, cmd, true
 	case "w":
 		return m, saveResponseCmd(m.Viewer.Response), true
-	case "C":
+	case "Y":
 		// Independent of tab and selection: it stands for the whole request.
 		if m.Viewer.curl() != "" {
 			m.Viewer, cmd = m.Viewer.yankCurl(m.Viewer.curl())
@@ -47,7 +46,7 @@ func (m Model) handleViewerKey(key string) (next Model, cmd tea.Cmd, handled boo
 		m.Viewer.Shell = m.Viewer.Shell.Next()
 		m.Notice = "curl for " + m.Viewer.Shell.String()
 		return m, nil, true
-	case "F":
+	case "/":
 		m.Viewer = m.Viewer.openPrompt(promptSearch, "find (.path filters JSON): ", "")
 		return m, nil, true
 	case "n", "N":
@@ -149,7 +148,7 @@ func (m Model) setCapture(path, variable string) Model {
 	}
 	env, collectionID := runner.ActiveEnvironment(m.Store), m.currentCollectionID()
 	if env.Name == "" && collectionID == "" && !m.grouped() {
-		m.Notice = "Rule saved, but no environment is active to store " + variable + " in (i, then Tab to ENVIRONMENTS)"
+		m.Notice = "Rule saved, but no environment is active to store " + variable + " in (press , and go down to ENVIRONMENTS)"
 		return m
 	}
 	if err := runner.StoreVariables(m.Store, env.Name, collectionID, map[string]string{variable: value}, nil); err != nil {
@@ -283,7 +282,7 @@ func renderExtras(e storage.Extras) []string {
 
 func (v responseViewer) openPrompt(kind promptKind, label, value string) responseViewer {
 	v.Prompt = kind
-	v.Input = textinput.New()
+	v.Input = newTextInput()
 	v.Input.Prompt = label
 	v.Input.SetValue(value)
 	v.Input.CursorEnd()
@@ -291,8 +290,9 @@ func (v responseViewer) openPrompt(kind promptKind, label, value string) respons
 	return v
 }
 
-func (v responseViewer) promptView() string {
-	return v.Input.View() + dimStyle.Render("  Enter: apply  Esc: cancel")
+func (v responseViewer) promptView(width int) string {
+	hint := "  Enter: apply  Esc: cancel"
+	return inputView(v.Input, max(width-len(hint), width/2)) + dimStyle.Render(hint)
 }
 
 // search jumps to the first line containing query, or shows only the JSON

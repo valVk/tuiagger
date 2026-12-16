@@ -42,7 +42,7 @@ func endpointWithParamsModel(t *testing.T) Model {
 	m := New(loadTestSpec(t), "")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = next.(Model)
-	m = step(m, "x") // expand all tags so every endpoint row is in FlatList
+	m = step(m, "+") // expand all tags so every endpoint row is in FlatList
 	for i, item := range m.FlatList {
 		if item.Type == ItemEndpoint && len(item.Endpoint.Operation.Parameters) > 0 {
 			m.LeftIndex = i
@@ -59,7 +59,7 @@ func endpointWithBodyModel(t *testing.T) Model {
 	m := New(loadTestSpec(t), "")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = next.(Model)
-	m = step(m, "x") // expand all tags so every endpoint row is in FlatList
+	m = step(m, "+") // expand all tags so every endpoint row is in FlatList
 	for i, item := range m.FlatList {
 		if item.Type == ItemEndpoint && item.Endpoint.Operation.RequestBody != nil {
 			m.LeftIndex = i
@@ -77,7 +77,7 @@ func endpointWithMultiContentTypeBodyModel(t *testing.T) Model {
 	m := New(loadTestSpec(t), "")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = next.(Model)
-	m = step(m, "x")
+	m = step(m, "+")
 	for i, item := range m.FlatList {
 		if item.Type == ItemEndpoint && item.Endpoint.Operation.RequestBody != nil &&
 			len(sortedContentTypes(item.Endpoint.Operation.RequestBody.Content)) > 1 {
@@ -196,11 +196,11 @@ func TestDisableToggle(t *testing.T) {
 	params := sortedParameters(item.Endpoint.Operation.Parameters)
 	name := params[0].Name
 
-	m = step(m, "d")
+	m = step(m, " ")
 	if !m.TryIt.DisabledParams[name] {
 		t.Errorf("expected param disabled")
 	}
-	m = step(m, "d")
+	m = step(m, " ")
 	if m.TryIt.DisabledParams[name] {
 		t.Errorf("expected param re-enabled")
 	}
@@ -499,7 +499,7 @@ func TestScrollPastBodyWhenFocused(t *testing.T) {
 	m := New(loadTestSpec(t), "")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20}) // short terminal forces scrolling
 	m = next.(Model)
-	m = step(m, "x") // expand all tags so every endpoint row is in FlatList
+	m = step(m, "+") // expand all tags so every endpoint row is in FlatList
 	found := false
 	for i, item := range m.FlatList {
 		if item.Type == ItemEndpoint && item.Endpoint.Operation.RequestBody != nil {
@@ -552,7 +552,7 @@ func TestScrollBackUpAfterScrollingPastBody(t *testing.T) {
 	m := New(loadTestSpec(t), "")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	m = next.(Model)
-	m = step(m, "x")
+	m = step(m, "+")
 	found := false
 	for i, item := range m.FlatList {
 		if item.Type == ItemEndpoint && item.Endpoint.Operation.RequestBody != nil {
@@ -840,7 +840,7 @@ func TestYankCurlKeyDoesNotCollideWithCycleParamType(t *testing.T) {
 	next, _ := m.Update(responseMsg{response: &request.Response{Status: 200}, curl: "curl -X GET https://example.com"})
 	m = next.(Model)
 
-	m = step(m, "C")
+	m = step(m, "Y")
 	if !m.Viewer.YankedCurl {
 		t.Errorf("expected 'C' to yank the curl command")
 	}

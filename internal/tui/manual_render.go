@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/request"
 	"github.com/valVK/tuiagger/internal/storage"
 )
@@ -65,7 +66,7 @@ func (m Model) renderManualLines(width int) []string {
 	}
 	header := titleStyle.Render(title) + " " + MethodBadge(method) + dimStyle.Render(" (m)") + " "
 	if manual.EditingPath {
-		header += manual.PathInput.View()
+		header += inputView(manual.PathInput, inner-ansi.StringWidth(header))
 	} else {
 		path := manual.Path
 		pathStyle := boldStyle
@@ -86,17 +87,14 @@ func (m Model) renderManualLines(width int) []string {
 	lines = append(lines, header, headingRule)
 
 	// Matches ManualRequestPanel.tsx's hand-composed banner: brackets touch
-	// directly ("][", no gap), Delete only appears while editing a saved
-	// request, and Cancel's bracket has a trailing space TS never trims.
+	// directly ("][", no gap), and Cancel's bracket has a trailing space TS
+	// never trims.
 	banner := dimStyle.Render("[ ") + greenBoldStyle.Render("Execute (e)") + dimStyle.Render(" ][ ") +
 		cyanStyle.Render("Save (s)") + dimStyle.Render(" ]")
-	if manual.EditingRequest != nil {
-		banner += dimStyle.Render("[ ") + lipgloss.NewStyle().Foreground(color5xx).Render("Delete (D)") + dimStyle.Render(" ]")
-	}
 	banner += dimStyle.Render("[ Cancel (Esc) ] ")
 	lines = append(lines, lipgloss.NewStyle().Width(inner).Align(lipgloss.Right).Render(banner), "")
 
-	lines = append(lines, dimStyle.Render("auth: ")+m.describeAuth(manual.request())+dimStyle.Render(" (a)"))
+	lines = append(lines, dimStyle.Render("auth: ")+m.describeAuth(manual.request())+dimStyle.Render(" (A)"))
 	lines = append(lines, renderExtras(manual.Extras)...)
 
 	headerParams, params := splitCustomParams(manual.Params)
@@ -104,7 +102,7 @@ func (m Model) renderManualLines(width int) []string {
 	// HeadersSection.tsx renders above ParametersSection here too, matching
 	// try-it-out's renderTryItLines (same stacked HEADERS -> PARAMETERS ->
 	// BODY focus order per useManualPanelKeyboard.ts).
-	headersLines, _ := renderHeadersSection(headerParams, manual.HeaderTable.Cursor, manual.HeaderTable.Focused, manual.HeaderTable.Editing, manual.HeaderTable.ParamField, manual.HeaderTable.NameInput, manual.HeaderTable.ValueInput)
+	headersLines, _ := renderHeadersSection(headerParams, manual.HeaderTable.Cursor, manual.HeaderTable.Focused, manual.HeaderTable.Editing, manual.HeaderTable.ParamField, manual.HeaderTable.NameInput, manual.HeaderTable.ValueInput, inner)
 	lines = append(lines, headersLines...)
 
 	// PARAMETERS is the default focus: "active" (cursor highlighting)
@@ -116,8 +114,8 @@ func (m Model) renderManualLines(width int) []string {
 	// Matches ParametersSection.tsx's heading exactly (this section is
 	// reused verbatim for the manual builder's non-header custom params) —
 	// "PARAMETERS", not "PARAMS", same hint wording as try-it-out's.
-	lines = append(lines, "", boldStyle.Render("PARAMETERS")+dimStyle.Render(" j/k: move | i: edit | d: toggle | x: del | c: type"))
-	widgets := paramEditWidgets{Field: manual.HeaderTable.ParamField, NameInput: manual.HeaderTable.NameInput, ValueInput: manual.HeaderTable.ValueInput, NewParamIn: manual.NewParamIn}
+	lines = append(lines, "", boldStyle.Render("PARAMETERS")+dimStyle.Render(" j/k: move | i: edit | o: add | Space: toggle | x: del | c: type"))
+	widgets := paramEditWidgets{Field: manual.HeaderTable.ParamField, NameInput: manual.HeaderTable.NameInput, ValueInput: manual.HeaderTable.ValueInput, NewParamIn: manual.NewParamIn, Width: inner}
 	lines = append(lines, paramTableHeader())
 	lines = append(lines, dimStyle.Render(strings.Repeat("─", inner)))
 	for i, p := range params {
@@ -163,6 +161,17 @@ type paramEditWidgets struct {
 	NameInput  textinput.Model
 	ValueInput textinput.Model
 	NewParamIn string
+	Width      int // of the table
+}
+
+func (w paramEditWidgets) nameView() string { return inputView(w.NameInput, paramNameWidth-1) }
+
+func (w paramEditWidgets) valueView() string { return paramValueView(w.ValueInput, w.Width) }
+
+// paramValueView renders the input in the VALUE column of a table of the
+// given width, which may be too narrow for the whole column.
+func paramValueView(input textinput.Model, width int) string {
+	return inputView(input, min(paramValueWidth-1, width-paramCursorWidth-paramNameWidth))
 }
 
 // renderCustomParamRow matches CustomParamRow.tsx: cursor, name, value,
@@ -182,7 +191,7 @@ func renderCustomParamRow(p storage.CustomParameter, selected, editing bool, w p
 	}
 	var nameCell string
 	if editing && w.Field == "name" {
-		nameCell = padRight(w.NameInput.View(), paramNameWidth) // pre-styled widget view, can't repad
+		nameCell = padRight(w.nameView(), paramNameWidth) // pre-styled widget view, can't repad
 	} else {
 		plain := p.Name
 		if plain == "" {
@@ -200,7 +209,7 @@ func renderCustomParamRow(p storage.CustomParameter, selected, editing bool, w p
 	}
 	var valueCell string
 	if editing && w.Field == "value" {
-		valueCell = padRight(w.ValueInput.View(), paramValueWidth) // pre-styled widget view, can't repad
+		valueCell = padRight(w.valueView(), paramValueWidth) // pre-styled widget view, can't repad
 	} else {
 		plain := p.Value
 		if plain == "" {
@@ -218,7 +227,7 @@ func renderCustomParamRow(p storage.CustomParameter, selected, editing bool, w p
 	return cursor + nameCell + valueCell + typeCell + dimStyle.Render("(custom)")
 }
 
-// renderAddParamRow matches AddNewParamRow.tsx's "[ i: add parameter ]" /
+// renderAddParamRow matches AddNewParamRow.tsx's "[ o: add parameter ]" /
 // "[ + ]" affordance.
 func renderAddParamRow(selected, editing bool, w paramEditWidgets) string {
 	cursor := strings.Repeat(" ", paramCursorWidth)
@@ -226,7 +235,7 @@ func renderAddParamRow(selected, editing bool, w paramEditWidgets) string {
 		cursor = cyanStyle.Render(padRight("> ", paramCursorWidth))
 	}
 	if editing {
-		name := w.NameInput.View()
+		name := w.nameView()
 		if w.Field != "name" {
 			name = w.NameInput.Value()
 			if name == "" {
@@ -234,7 +243,7 @@ func renderAddParamRow(selected, editing bool, w paramEditWidgets) string {
 			}
 			name = cyanStyle.Render(name)
 		}
-		value := w.ValueInput.View()
+		value := w.valueView()
 		if w.Field != "value" {
 			value = w.ValueInput.Value()
 			if value == "" {
@@ -247,7 +256,7 @@ func renderAddParamRow(selected, editing bool, w paramEditWidgets) string {
 	if !selected {
 		return cursor + dimStyle.Render("[ + ]")
 	}
-	nameCell := cyanStyle.Render(padRight("[ i: add parameter ]", paramNameWidth))
+	nameCell := cyanStyle.Render(padRight("[ o: add parameter ]", paramNameWidth))
 	valueCell := dimStyle.Render(padRight("c: type", paramValueWidth))
 	newParamIn := w.NewParamIn
 	if newParamIn == "" {

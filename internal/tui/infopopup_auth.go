@@ -6,6 +6,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/valVK/tuiagger/internal/openapi"
 	"github.com/valVK/tuiagger/internal/storage"
 )
@@ -20,6 +21,10 @@ type authPanelState struct {
 	Editing bool
 	Scheme  string // authRow.key
 	Input   textinput.Model
+
+	// Clearing is the authRow.key whose credential is to be removed once
+	// confirmed.
+	Clearing string
 
 	// Form requests an OAuth token for the selected scheme; Status reports
 	// how that went.
@@ -36,11 +41,7 @@ func newAuthPanelState() authPanelState {
 // every other custom-row editor in this package uses (see paramtable.go).
 func (a authPanelState) UpdateNav(key string, names []string, store *storage.Store) authPanelState {
 	switch key {
-	case "j", "down":
-		a.Cursor = min(a.Cursor+1, max(len(names)-1, 0))
-	case "k", "up":
-		a.Cursor = max(a.Cursor-1, 0)
-	case "enter":
+	case "enter", "i", "a":
 		if len(names) == 0 {
 			return a
 		}
@@ -51,8 +52,29 @@ func (a authPanelState) UpdateNav(key string, names []string, store *storage.Sto
 		}
 		a.Editing = true
 		a.Scheme = name
-		a.Input.SetValue(value)
-		a.Input.Focus()
+		a.Input = startInsert(a.Input, value, key)
+	case "x":
+		if len(names) == 0 || store == nil {
+			return a
+		}
+		a.Status = ""
+		if name := names[a.Cursor]; store.LoadAuth().Credentials[name] != "" {
+			a.Clearing = name
+		}
+	}
+	return a
+}
+
+// UpdateClearKey takes over the keyboard until the question is answered.
+func (a authPanelState) UpdateClearKey(key string, store *storage.Store) authPanelState {
+	switch key {
+	case "n", "esc":
+		a.Clearing = ""
+	case "y":
+		if err := store.SetCredential(a.Clearing, ""); err != nil {
+			a.Status = err.Error()
+		}
+		a.Clearing = ""
 	}
 	return a
 }
@@ -91,7 +113,7 @@ func (a authPanelState) View(rows []authRow, store *storage.Store, active bool, 
 	title := boldStyle.Render("AUTH")
 	if active {
 		title = boldStyle.Foreground(activeBorderColor).Render("AUTH") + "  " +
-			dimStyle.Render("Tab: switch  j/k: move  Enter: edit  Esc: close")
+			dimStyle.Render("j/k: move  i: edit  x: clear  Esc: close")
 	}
 	lines := []string{title, dimStyle.Render(strings.Repeat("─", width))}
 
@@ -113,10 +135,11 @@ func (a authPanelState) View(rows []authRow, store *storage.Store, active bool, 
 		label := authSchemeLabel(scheme)
 
 		isEditing := active && a.Editing && a.Scheme == key
+		prefix := cursor + style.Bold(true).Render(row.Name) + dimStyle.Render("  "+label+"  ")
 		var valueText string
 		switch {
 		case isEditing:
-			valueText = a.Input.View()
+			valueText = inputView(a.Input, width-ansi.StringWidth(prefix))
 		case creds[key] != "":
 			display := creds[key]
 			if len(display) > 20 {
@@ -126,13 +149,16 @@ func (a authPanelState) View(rows []authRow, store *storage.Store, active bool, 
 		default:
 			valueText = dimStyle.Render(row.Note)
 		}
-		line := cursor + style.Bold(true).Render(row.Name) + dimStyle.Render("  "+label+"  ") + valueText
+		line := prefix + valueText
 		if active && i == a.Cursor && !isEditing && !a.Form.Active && supportsTokenForm(scheme) {
-			line += dimStyle.Render("  o: get token")
+			line += dimStyle.Render("  t: get token")
 		}
 		lines = append(lines, line)
+		if active && a.Clearing == key {
+			lines = append(lines, yellowStyle.Render(truncate("    Clear the credential of "+row.Label+"? y / n", width)))
+		}
 		if active && a.Form.Active && a.Form.Scheme == key {
-			lines = append(lines, a.Form.View()...)
+			lines = append(lines, a.Form.View(width)...)
 		}
 	}
 	if a.Status != "" {

@@ -38,6 +38,27 @@ type Spec struct {
 	ExternalDocs *ExternalDocs
 }
 
+// EffectiveSecurity is what an operation with the given requirements asks
+// for: its own, else the spec's. Many specs describe their schemes but never
+// say which operations need one. Then each scheme is an alternative, so that
+// a credential the user has set is sent. An empty list still means "none".
+func (s *Spec) EffectiveSecurity(own []SecurityRequirement) []SecurityRequirement {
+	switch {
+	case own != nil:
+		return own
+	case s.Security != nil || s.Components == nil:
+		return s.Security
+	}
+	var out []SecurityRequirement
+	for _, name := range s.Components.SecuritySchemeOrder {
+		// mutualTLS needs no credential and would always win.
+		if s.Components.SecuritySchemes[name].Type != "mutualTLS" {
+			out = append(out, SecurityRequirement{name: nil})
+		}
+	}
+	return out
+}
+
 // ExternalDocs links to documentation hosted outside the spec.
 type ExternalDocs struct {
 	URL         string

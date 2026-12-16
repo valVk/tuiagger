@@ -38,6 +38,7 @@ tuiagger/
 │   │   ├── model.go                   # Root Model, Update, chrome guards + Mode dispatch
 │   │   ├── view.go                    # Root View, two-panel layout, shared render helpers
 │   │   ├── colors.go                  # HTTP method / status color mapping
+│   │   ├── insertmode.go              # Text inputs: keys while typing, start at either end
 │   │   ├── jsoncolor.go               # Hand-rolled JSON/schema-outline syntax highlighting
 │   │   ├── flatlist.go                # Left-panel tag/endpoint/saved-request data model
 │   │   ├── leftpanel.go               # Left panel: key handling + render
@@ -153,7 +154,7 @@ tuiagger/
 │                            │  └──────┴─────────────────────────────────────┘│
 │                            │                          [ Try it out (t) ]    │
 ├────────────────────────────┴────────────────────────────────────────────────┤
-│  q:quit  i:info  ?:help  Ctrl+r:reload          h/l:panels  j/k:scroll     │
+│  q:quit  ?:help  ,:info  Ctrl+r:reload          h/l:panels  j/k:scroll     │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -162,137 +163,16 @@ tuiagger/
 1. **Left Panel** - 30% width, scrollable list of tags/endpoints
 2. **Right Panel** - 70% width, selected endpoint details or manual request builder
 3. **Panel Navigation** - `h`/`l` switch focus, active panel has highlighted border
-4. **Overlays** - InfoPopup (`i`) and HelpPopup (`?`) render over both panels
+4. **Overlays** - InfoPopup (`,`) and HelpPopup (`?`) render over both panels
 
 ## Keyboard Shortcuts
 
-`KEYBINDINGS.md` is the full user-facing list; update it, this section and `help.go` together.
+`KEYBINDINGS.md` is the full list; update it together with `help.go`. The rules a new key has to follow:
 
-```
-Global:
-  q             - Quit
-  Ctrl+r        - Reload spec (imported collections: update from the source)
-  i             - Toggle info panel (servers / auth / environments / settings / problems)
-  H             - History of executed requests (Enter opens one in the builder, x removes it)
-  Esc           - Cancel a running request
-  ?             - Toggle help cheatsheet
-  [             - Toggle left panel width
-  S             - Browse component schemas
-
-Panel Navigation:
-  h / Left      - Focus left panel
-  l / Right     - Focus right panel
-
-Left Panel:
-  j / k         - Move down / up
-  Enter         - Expand/collapse tag
-  g / G         - First / last item
-  c / x         - Collapse / expand all tags
-  f             - Find endpoints (every word must match; Enter keeps the filter, Esc clears it)
-  N             - New empty collection
-  R             - Rename tag (custom tags only)
-  D             - Delete tag, with confirm if non-empty (custom tags only)
-
-Collections (a collection selected in the left panel):
-  I             - Add OpenAPI specs: paths or URLs separated by spaces (anywhere in browse)
-  a             - Edit the collection's auth
-  V             - Edit its variables in $EDITOR, one key=value per line
-  s             - Next server of its spec
-  Ctrl+r        - Update its spec from the source
-  R / D         - Rename / delete it with its spec and requests (asks first); also on its folders
-  m             - New request in it
-
-Right Panel (browse):
-  j / k         - Scroll content
-  g             - Scroll to top
-  t             - Enter try-it-out mode
-  e             - Quick execute (reuses saved overrides)
-  m             - Open manual request builder
-  E             - Edit selected saved request
-  D             - Delete selected saved request (asks first)
-  P             - New manual request from the curl command in the clipboard
-  \             - Toggle request / response tab
-  /             - Cycle response status tabs
-  A             - Cycle the response content type sent as Accept (also in try-it-out)
-  < / >         - Edit the pre-request / post-response script in $EDITOR (all modes)
-
-Try It Out:
-  e             - Execute request
-  p             - Edit path override
-  m             - Cycle HTTP method
-  r             - Reset overrides
-  g             - Back to the top (also in the manual builder)
-  j / k         - After a request: back from the response to the form; J / K show the response again
-  Esc           - Exit try-it-out
-  k (at first PARAMETERS row) - Focus the HEADERS section
-  j (past last param) - Focus the BODY section
-  i (body focused)     - Edit body (scaffolds realistic data if empty)
-  c (body focused)     - Cycle the request body's content type (json / form / xml)
-  x (body focused)     - Cycle documented examples, then schema-generated data
-  Ctrl+e (body focused) - Edit body in $EDITOR (also in the manual builder)
-  k / Esc (body focused) - Back to parameters / exit try-it-out
-
-Parameters / Headers:
-  j / k         - Navigate rows
-  i             - Edit value
-  Left / Right  - Cycle enum values
-  d             - Toggle enable / disable
-  x             - Delete custom row
-  c             - Cycle param type (query / path)
-  Tab           - Move to next section
-
-Response Body (browse, try-it-out and manual builder):
-  J / K         - Scroll down / up
-  j / k         - Also work as J/K while a visual selection is active
-  g / G         - Jump to top / bottom
-  v             - Toggle visual selection mode
-  y             - Yank selection (or full body) to clipboard
-  F             - Find text; a query starting with . or $ is a JSON path that filters the body
-  n / N         - Next / previous match
-  =             - Store the value under the cursor in an environment variable, now and after
-                  every run (empty name: stop)
-  C             - Yank the generated curl command to clipboard
-  $             - Write the curl command for sh / PowerShell / cmd
-  w             - Save the raw body to tuiagger-response-<time>.<ext> in cwd
-  Esc           - Cancel visual mode, then the filter
-
-Info Panel (i):
-  Tab           - Switch section (Servers / Auth / Environments / Settings / Spec problems)
-  j / k         - Navigate items
-  Enter         - Select server / edit credential / activate environment
-  o             - Get an OAuth token (AUTH section, oauth2 / openIdConnect schemes)
-  Esc           - Close panel
-
-Environments:
-  n             - New environment
-  e             - Edit variables
-  x             - Delete environment (asks first)
-  i             - Add / edit variable
-  Esc           - Back to environment list
-
-Manual Request (m):
-  p             - Edit path
-  m             - Cycle HTTP method
-  a             - Edit this request's auth (inherit / none / bearer / basic / apikey / a spec scheme)
-  P             - Replace the draft with the curl command in the clipboard
-  e             - Execute request
-  s             - Save request (opens name/tag dialog)
-  D             - Delete request, asks first (only while editing a saved request via 'E')
-  Esc           - Close (discards an unsaved draft)
-  k (at first PARAMETERS row) - Focus the HEADERS section
-  j (past last PARAMETERS row, write methods only) - Focus the BODY section
-  c (body focused)     - Cycle the request body's content type (json / form / xml)
-  (row editing inside PARAMETERS/HEADERS follows the Parameters / Headers
-  table above: j/k move, i edit/add, x delete, d toggle enable, c cycle
-  query/path type — PARAMETERS only, HEADERS entries are always type
-  "header")
-
-Save Dialog (s):
-  Tab           - Switch field (name / tag)
-  Left / Right  - Cycle existing tags / create a new one
-  Enter         - Confirm field, then save
-  Esc           - Cancel (back to the builder, back out of new-tag entry)
-```
+- Normal mode everywhere. `i` / `a` edit the selected thing with the cursor at the start / end (`startInsert`); `Esc` and `Enter` leave and keep the text. Only dialogs and prompts cancel on `Esc`
+- Keys belong to the focused panel: `handleBrowseKey` has the global ones, `handleItemKey` those for the selected item in both panels, then `handleLeftPanelKey` / `handleRightPanelKey`. In forms, `handleTryItFormKey` / `handleManualFormKey` work in every section, the rest only in the focused one
+- One meaning per key: `x` delete (asks first if it is stored), `o` add, `Space` enable / disable, `c` change type, `/` find, `Tab` next section, `e` execute, `A` auth, `,` info panel. No aliases
+- Text inputs come from `newTextInput` (`insertmode.go`), which leaves out the shell-style keys of bubbles, and are rendered with `inputView`
 
 ## Features
 
@@ -310,7 +190,7 @@ Save Dialog (s):
 - Assign to existing or new custom tags, or leave untagged (goes to the `default` tag)
 - Save for reuse (stored in `.tuiagger/saved-requests.json`)
 - Saved requests appear with `*` in the left panel
-- Custom tags can be renamed (`R`) or deleted (`D`, with confirmation) from the left panel; spec-derived tags and `default` are read-only
+- Custom tags can be renamed (`R`) or deleted (`x`, with confirmation) from the left panel; spec-derived tags and `default` are read-only
 
 ### Environments
 - Create named variable sets (e.g. `dev`, `staging`, `prod`) in the info panel
@@ -322,9 +202,9 @@ Save Dialog (s):
 - Stored per-collection in `environments.json`
 
 ### Auth
-- Configure Bearer token, Basic auth (`user:password`), API key (header / query / cookie) or an OAuth2 token in the info panel (`i` → Auth)
-- `o` requests a token: client credentials, password, authorization code with PKCE (redirect URL `http://127.0.0.1:8765/callback`), or OpenID Connect discovery. The implicit flow needs a pasted token
-- Schemes required together are all applied; `security: []` operations get no credentials
+- Configure Bearer token, Basic auth (`user:password`), API key (header / query / cookie) or an OAuth2 token in the info panel (`,` → Auth)
+- `t` requests a token: client credentials, password, authorization code with PKCE (redirect URL `http://127.0.0.1:8765/callback`), or OpenID Connect discovery. The implicit flow needs a pasted token
+- Schemes required together are all applied; `security: []` operations get no credentials. If neither the operation nor the spec says anything, each scheme is an alternative, so a credential that is set is sent (`Spec.EffectiveSecurity`)
 - Applied automatically to executed requests
 - Stored per-collection in `auth.json` (all data files are mode 0600)
 
@@ -336,18 +216,19 @@ Save Dialog (s):
 - Both belong to the endpoint's override or the saved request; results show under TESTS and CONSOLE
 
 ### Collections in a project
-- One project (`~/.tuiagger/<name>`) is an array of collections (`storage.Collection`, in `saved-requests.json`). Each has its own OpenAPI spec (none for one created with `N`), auth, variables, selected server and saved requests. Don't treat any of them as the "main" one in the UI
+- One project (`~/.tuiagger/<name>`) is an array of collections (`storage.Collection`, in `saved-requests.json`). Each has its own OpenAPI spec (none for one created with `o`), auth, variables, selected server and saved requests. Don't treat any of them as the "main" one in the UI
 - The spec in the project's directory itself (the first import, or one copied there by hand) is the collection with the id ""; `Store.listSpecFile` adds it to the array on load. Specs of the others are `specs/<id>.spec`. It can be deleted like any other, then `CollectionConfig.Source` is "" and `Model.Spec` is empty. While it is the only collection, its tags are at the top level (`Model.grouped`)
 - `CollectionID` on `ParsedEndpoint`, `ManualRequestState` and `CustomTag` links them to a collection. Overrides of a collection's endpoints are keyed by `storage.CollectionPath`
-- Auth order: the request's own, its collection's (`a`), then the schemes its spec asks for, with the credentials from the info panel. `none` ends the search. Operations with `security: []` don't get the collection's auth. A collection's auth is never copied into requests or history
+- Auth order: the request's own, its collection's (`A`), then the schemes its spec asks for, with the credentials from the info panel. `none` ends the search. Operations with `security: []` don't get the collection's auth. A collection's auth is never copied into requests or history
 - Every spec has its own credentials, in `auth.json` under `storage.CollectionPath(id, scheme)`. A missing one is replaced by that of the collection "" for the same scheme, but only if the request goes to that one's selected server, resolved with its own variables (`Request.resolveSchemes`; `Model.credentialNote` describes the same choice)
 - The info panel's SERVERS, AUTH and SPEC PROBLEMS list all specs (`specgroups.go`); environments and settings belong to the project
+- `Collection.Servers` are URLs the user added in SERVERS (`o`); `CustomServer` is the selected one and then replaces the spec's and the operations' servers. Get the applicable ones from `runner.Servers`
 - Variables: the collection's win over the active environment's (`runner.MergeVariables`). Captures and scripts write where it takes effect: to the collection if it has the variable already, else to the active environment, else to the collection (`runner.StoreVariables`)
 - Importing the same source again replaces the spec and nothing else
 - All stored formats are our own; there is no compatibility with other tools to keep
 
 ### Credentials and other hosts
-- A request with an absolute URL to a host other than the selected server doesn't get the spec's credentials; give it or its collection its own auth (`a`)
+- A request with an absolute URL to a host other than the selected server doesn't get the spec's credentials; give it or its collection its own auth (`A`)
 
 ### Settings
 - Per collection, in the info panel: timeout, redirects, proxy, TLS verification, CA certificate, client certificate
@@ -361,7 +242,7 @@ Save Dialog (s):
 
 ### External Editor
 - Edit request body in `$EDITOR` (falls back to `vi`)
-- `Ctrl+e` while BODY is focused; `$EDITOR` may include arguments (`code --wait`)
+- `E` while BODY is focused; `$EDITOR` may include arguments (`code --wait`)
 - Temp file named `tuiagger-body-<random>.json` (or `.xml` / `.txt`), removed afterwards
 
 ### File Uploads
@@ -370,7 +251,7 @@ Save Dialog (s):
 
 ### Response Viewer
 - Visual selection mode (`v`) to select lines, `y` to yank to clipboard
-- `C` yanks the generated curl command to clipboard, independent of the current tab/selection
+- `Y` yanks the generated curl command to clipboard, independent of the current tab/selection
 - Scroll large bodies with `J`/`K`
 
 ### Method Badge Colors

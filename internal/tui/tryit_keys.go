@@ -49,6 +49,12 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m, done = m.formScrollKey(key); done {
 			return m, nil
 		}
+		if next, cmd, handled := m.handleTryItFormKey(key); handled {
+			return next, cmd
+		}
+		if next, cmd, handled := m.handleFormViewerKey(key, m.TryIt.BodyFocused); handled {
+			return next, cmd
+		}
 	}
 
 	if m.TryIt.BodyFocused {
@@ -84,15 +90,6 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleParamEditKey(msg, params, headerParams, custom)
 	}
 
-	next, cmd, handled := m.handleViewerKey(key)
-	if handled {
-		if strings.Contains("JKGv", key) {
-			next = next.showResponse()
-		}
-		return next, cmd
-	}
-	m = next
-
 	switch key {
 	case "esc":
 		return m.exitTryIt(), nil
@@ -114,9 +111,12 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.TryIt.HeaderTable.Cursor = len(headerParams)
 		}
 		return m, nil
-	case "i":
-		return m.enterParamEdit(params, custom), nil
-	case "d":
+	case "i", "a", "o":
+		if key == "o" {
+			m.TryIt.ParamCursor = totalRows - 1
+		}
+		return m.enterParamEdit(params, custom, key), nil
+	case " ":
 		if m.TryIt.ParamCursor < len(params) {
 			name := params[m.TryIt.ParamCursor].Name
 			if m.TryIt.DisabledParams[name] {
@@ -148,6 +148,15 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.TryIt.NewParamIn = cycleQueryPath(m.TryIt.NewParamIn)
 		}
 		return m, nil
+	}
+	return m, nil
+}
+
+// handleTryItFormKey handles the keys that belong to the whole form, in
+// whichever section the cursor is.
+func (m Model) handleTryItFormKey(key string) (next Model, cmd tea.Cmd, handled bool) {
+	ep := m.TryIt.Endpoint
+	switch key {
 	case "m":
 		base := string(ep.Method)
 		current := m.TryIt.OverrideMethod
@@ -156,34 +165,48 @@ func (m Model) handleTryItKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		idx := slices.Index(httpMethods, current)
 		m.TryIt.OverrideMethod = httpMethods[(idx+1)%len(httpMethods)]
-		return m, nil
+		if !m.tryItHasBodySection(ep) {
+			m.TryIt.BodyFocused = false
+		}
 	case "p":
 		m.TryIt.EditingPath = true
 		path := m.TryIt.OverridePath
 		if path == "" {
 			path = ep.Path
 		}
-		m.TryIt.PathInput.SetValue(path)
-		m.TryIt.PathInput.Focus()
-		return m, nil
+		m.TryIt.PathInput = startInsert(m.TryIt.PathInput, path, "a")
 	case "r":
 		m.TryIt.ShowResetConfirm = true
-		return m, nil
 	case "e":
-		return m.execute(ep)
-	case "A":
-		return m.cycleAccept(ep), nil
+		m, cmd = m.execute(ep)
+	case "T":
+		m = m.cycleAccept(ep)
 	case "<", ">":
-		return m, m.editScriptCmd(key)
+		cmd = m.editScriptCmd(key)
+	default:
+		return m, nil, false
 	}
-	return m, nil
+	return m, cmd, true
+}
+
+// handleFormViewerKey gives the response's keys to the viewer in every
+// section of a form. While looking at the form, n is the body's own key.
+func (m Model) handleFormViewerKey(key string, inBody bool) (next Model, cmd tea.Cmd, handled bool) {
+	if inBody && !m.FreeScroll && key == "n" {
+		return m, nil, false
+	}
+	next, cmd, handled = m.handleViewerKey(key)
+	if handled && strings.Contains("JKGv", key) {
+		next = next.showResponse()
+	}
+	return next, cmd, handled
 }
 
 // enterParamEdit dispatches to the right editor based on which row the
 // cursor is on: a spec param (single ValueInput, matching SpecParamRow.tsx
 // including enum-cycle-via-arrows), or a custom/add-new row (name+value
 // two-field editor, matching CustomParamRow.tsx/AddNewParamRow.tsx).
-func (m Model) enterParamEdit(params []openapi.Parameter, custom []storage.CustomParameter) Model {
+func (m Model) enterParamEdit(params []openapi.Parameter, custom []storage.CustomParameter, key string) Model {
 	cursor := m.TryIt.ParamCursor
 	switch {
 	case cursor < len(params):
@@ -192,15 +215,14 @@ func (m Model) enterParamEdit(params []openapi.Parameter, custom []storage.Custo
 			return m
 		}
 		m.TryIt.ParamEditing = true
-		m.TryIt.HeaderTable.ValueInput.SetValue(m.TryIt.ParamValues[p.Name])
-		m.TryIt.HeaderTable.ValueInput.Focus()
+		m.TryIt.HeaderTable.ValueInput = startInsert(m.TryIt.HeaderTable.ValueInput, m.TryIt.ParamValues[p.Name], key)
 	case cursor < len(params)+len(custom):
 		p := custom[cursor-len(params)]
 		m.TryIt.ParamEditing = true
-		m.TryIt.HeaderTable = m.TryIt.HeaderTable.enterParamRowEdit(p.Name, p.Value)
+		m.TryIt.HeaderTable = m.TryIt.HeaderTable.enterParamRowEdit(p.Name, p.Value, key)
 	default: // add-new row
 		m.TryIt.ParamEditing = true
-		m.TryIt.HeaderTable = m.TryIt.HeaderTable.enterParamRowEdit("", "")
+		m.TryIt.HeaderTable = m.TryIt.HeaderTable.enterParamRowEdit("", "", key)
 	}
 	return m
 }
@@ -284,18 +306,17 @@ func (m Model) tryItHasBodySection(ep *openapi.ParsedEndpoint) bool {
 func (m Model) handleBodyFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	ep := m.TryIt.Endpoint
 	switch msg.String() {
-	case "i":
+	case "i", "a":
 		if m.TryIt.Body == "" && ep != nil && ep.Operation.RequestBody != nil {
 			contentType := selectedContentType(ep, m.TryIt.ContentTypeTab)
 			m.TryIt.Body = scaffoldFor(ep.Operation.RequestBody.Content, contentType, false)
 		}
 		m.TryIt.EditingBody = true
-		m.TryIt.BodyInput = setBodyValue(m.TryIt.BodyInput, m.TryIt.Body)
-		m.TryIt.BodyInput.Focus()
+		m.TryIt.BodyInput = startBodyInsert(m.TryIt.BodyInput, m.TryIt.Body, msg.String())
 		return m, nil
 	case "c":
 		// Cycles which declared content type BODY is scaffolded/sent as —
-		// mirrors browse.go's "/" ResponseTab cycling. A no-op when the
+		// mirrors browse.go's Tab ResponseTab cycling. A no-op when the
 		// endpoint declares 0 or 1 encodable content types, same gating
 		// sortedContentTypes's tab-line hint uses.
 		if ep != nil && ep.Operation.RequestBody != nil {
@@ -320,7 +341,7 @@ func (m Model) handleBodyFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
-	case "x":
+	case "n":
 		// Replaces the body with the next documented example, then with
 		// data generated from the schema.
 		if ep != nil && ep.Operation.RequestBody != nil {
@@ -334,7 +355,7 @@ func (m Model) handleBodyFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
-	case "ctrl+e":
+	case "E":
 		return m, editBodyCmd(m.TryIt.Body, selectedContentType(ep, m.TryIt.ContentTypeTab))
 	case "k", "up":
 		// Mirrors "j"/"down" below: scroll back up first if the user
@@ -358,29 +379,8 @@ func (m Model) handleBodyFocusedKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.RightScroll++
 		m.RightScroll = m.clampRightScroll()
 		return m, nil
-	case "e":
-		// Matches useAppKeyboard.ts's global 'e' handler: it lives in a
-		// separate hook from useRightPanelKeyboard.ts's bodyTabFocused
-		// branch and only checks rightPanelNormalMode (unaffected by body
-		// focus), so execute still works here — unlike 'm'/'p'/'r', which
-		// are local to the focused hook and correctly swallowed below.
-		if ep != nil {
-			return m.execute(ep)
-		}
-		return m, nil
 	case "esc":
-		// Esc while body-focused (but not editing) exits try-it-out
-		// entirely rather than just unfocusing — a real TS quirk, not a
-		// choice made here: useRightPanelKeyboard.ts's own bodyTabFocused
-		// branch treats Escape as "unfocus" (matching its hint text), but
-		// useAppKeyboard.ts's separate global Esc handler fires on the same
-		// keystroke too, since bodyTabFocused isn't part of its
-		// rightPanelNormalMode gate (only editingPath/editingBody/insert
-		// modes are) — so it unconditionally exits to browse at the same
-		// time. Ink runs both useInput hooks per keystroke, so the net
-		// effect a real user sees is "exits", not "unfocuses". Replicated
-		// as the actual observed behavior.
-		return m.exitTryIt(), nil
+		m.TryIt.BodyFocused = false
 	}
 	return m, nil
 }

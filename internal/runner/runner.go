@@ -112,9 +112,10 @@ type Global struct {
 
 // GlobalOf describes the project's first API, whose settings are in first.
 func GlobalOf(spec *openapi.Spec, first *storage.Collection, credentials map[string]string) Global {
-	g := Global{Servers: spec.Servers, Credentials: credentials}
+	g := Global{Credentials: credentials}
+	g.Servers, g.Server = Servers(spec, first)
 	if first != nil {
-		g.Server, g.Variables = first.Server, first.Variables
+		g.Variables = first.Variables
 	}
 	if spec.Components != nil {
 		g.Schemes = spec.Components.SecuritySchemes
@@ -141,14 +142,46 @@ func LoadSpec(store *storage.Store, c storage.Collection) (*openapi.ParsedSpec, 
 	return openapi.Parse(data, c.Source)
 }
 
-// FromSaved prepares a saved or manual request against a spec.
-func FromSaved(name string, saved storage.ManualRequestState, spec *openapi.Spec, server int, credentials map[string]string) Request {
+// Servers returns the servers to choose from and the index of the one c has
+// selected. c may be nil.
+func Servers(spec *openapi.Spec, c *storage.Collection) ([]openapi.Server, int) {
+	switch {
+	case c == nil:
+		return spec.Servers, 0
+	case c.CustomServer != "":
+		return []openapi.Server{{URL: c.CustomServer}}, 0
+	}
+	return spec.Servers, c.Server
+}
+
+var singleBraces = regexp.MustCompile(`(^|[^{])\{([\w.-]+)\}([^}]|$)`)
+
+// ServerURL checks and completes a server URL entered by the user. Variables
+// may be written {name}, like in a spec.
+func ServerURL(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	for singleBraces.MatchString(text) {
+		text = singleBraces.ReplaceAllString(text, "$1{{$2}}$3")
+	}
+	if strings.HasPrefix(text, "{{") {
+		return text, nil // the variable may hold all of it
+	}
+	scheme, host, ok := strings.Cut(text, "://")
+	if !ok || (scheme != "http" && scheme != "https") || host == "" || strings.HasPrefix(host, "/") || strings.ContainsAny(text, " ?#") {
+		return "", errors.New("a server URL looks like https://api.example.com or http://localhost:{port}/v1")
+	}
+	return strings.TrimRight(text, "/"), nil
+}
+
+// FromSaved prepares a saved or manual request against a spec and the server
+// selected in c, see Servers.
+func FromSaved(name string, saved storage.ManualRequestState, spec *openapi.Spec, c *storage.Collection, credentials map[string]string) Request {
 	req := Request{
 		Name: name, Method: saved.Method, Path: saved.Path, CustomParams: CustomParams(saved),
 		Body: saved.Body, ContentType: saved.ContentType,
-		Servers: spec.Servers, Server: server,
-		Security: spec.Security, Credentials: credentials, Auth: saved.Auth, CollectionID: saved.CollectionID, Extras: saved.Extras,
+		Security: spec.EffectiveSecurity(nil), Credentials: credentials, Auth: saved.Auth, CollectionID: saved.CollectionID, Extras: saved.Extras,
 	}
+	req.Servers, req.Server = Servers(spec, c)
 	if req.Method == "" {
 		req.Method = "GET"
 	}
@@ -453,6 +486,9 @@ func (r *Result) build(req Request, envVars map[string]string) (request.Spec, []
 		if host := withheld[name]; host != "" {
 			r.log("The credential for " + name + " is not sent to " + host + ". Set the request's or its collection's own auth if it needs any.")
 		}
+	}
+	if auth != nil && len(request.ChosenSchemes(spec)) == 0 {
+		r.log("Sent without auth: no credential is set for " + strings.Join(auth.Schemes, " + "))
 	}
 	for name := range withheld {
 		delete(spec.AuthCredentials, name)

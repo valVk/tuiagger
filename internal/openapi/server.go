@@ -2,7 +2,6 @@ package openapi
 
 import (
 	"net/url"
-	"slices"
 	"strings"
 )
 
@@ -72,13 +71,14 @@ func resolveServerURL(base *url.URL, server string) string {
 }
 
 // ResolvedURL substitutes {variable} placeholders, preferring values (the
-// active environment) over each variable's default. A value outside a
-// variable's enum is ignored.
+// active environment) over each variable's default, also if
+// the spec's enum lacks it: specs rarely list every deployment, and silently
+// calling another host than the one asked for is worse.
 func (s Server) ResolvedURL(values map[string]string) string {
 	out := s.URL
 	for _, v := range s.Variables {
 		value := v.Default
-		if override, ok := values[v.Name]; ok && override != "" && (len(v.Enum) == 0 || slices.Contains(v.Enum, override)) {
+		if override, ok := values[v.Name]; ok && override != "" {
 			value = override
 		}
 		out = strings.ReplaceAll(out, "{"+v.Name+"}", value)

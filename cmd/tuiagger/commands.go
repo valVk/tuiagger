@@ -325,11 +325,11 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 		if collection == nil {
 			collection = &storage.Collection{}
 		}
-		spec, server := parsed.Spec, 0
+		spec, serverOf := parsed.Spec, collections[""]
 		if own := specs[saved.CollectionID]; own != nil {
-			spec, server = own.Spec, collection.Server
+			spec, serverOf = own.Spec, collection
 		}
-		req := runner.FromSaved(saved.Name, saved.ManualRequestState, spec, server, runner.Credentials(store, saved.CollectionID))
+		req := runner.FromSaved(saved.Name, saved.ManualRequestState, spec, serverOf, runner.Credentials(store, saved.CollectionID))
 		req.Collection = collection
 		req.Global = runner.GlobalOf(parsed.Spec, collections[""], runner.Credentials(store, ""))
 		if collection.Name != "" && heading != collection.Name && len(collections) > 1 {

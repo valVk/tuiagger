@@ -16,6 +16,8 @@ import (
 type historyState struct {
 	Entries []storage.HistoryEntry
 	Cursor  int
+	// Deleting asks whether to remove the entry under the cursor.
+	Deleting bool
 }
 
 type historyResult int
@@ -30,6 +32,18 @@ const (
 )
 
 func (h historyState) Update(key string) (historyState, historyResult) {
+	if h.Deleting {
+		switch key {
+		case "n", "esc":
+			h.Deleting = false
+		case "y":
+			h.Deleting = false
+			h.Entries = append(h.Entries[:h.Cursor:h.Cursor], h.Entries[h.Cursor+1:]...)
+			h.Cursor = min(h.Cursor, max(len(h.Entries)-1, 0))
+			return h, historyRemoved
+		}
+		return h, historyNone
+	}
 	last := max(len(h.Entries)-1, 0)
 	switch key {
 	case "H", "esc":
@@ -47,11 +61,7 @@ func (h historyState) Update(key string) (historyState, historyResult) {
 			return h, historyOpened
 		}
 	case "x":
-		if len(h.Entries) > 0 {
-			h.Entries = append(h.Entries[:h.Cursor:h.Cursor], h.Entries[h.Cursor+1:]...)
-			h.Cursor = min(h.Cursor, max(len(h.Entries)-1, 0))
-			return h, historyRemoved
-		}
+		h.Deleting = len(h.Entries) > 0
 	}
 	return h, historyNone
 }
@@ -60,7 +70,10 @@ func (h historyState) View(height, width int) string {
 	inner := max(width-4, 20)
 	rows := max(height-4, 1)
 	title := boldStyle.Render("HISTORY") + dimStyle.Render(fmt.Sprintf(" %d", len(h.Entries))) +
-		dimStyle.Render("  j/k: move  Enter: open in builder  x: remove  Esc: close")
+		dimStyle.Render("  j/k: move  Enter: open in builder  x: delete  Esc: close")
+	if h.Deleting {
+		title = yellowStyle.Render("Delete the selected request from the history? y / n")
+	}
 	lines := []string{title, dimStyle.Render(strings.Repeat("─", inner))}
 	if len(h.Entries) == 0 {
 		lines = append(lines, dimStyle.Render("no requests executed yet"))

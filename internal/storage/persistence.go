@@ -332,9 +332,13 @@ func (s *Store) updateAuth(change func(*AuthStore)) error {
 }
 
 // SetCredential stores one scheme's credential value, matching
-// useAuth.ts's setCredential.
+// useAuth.ts's setCredential. An empty value removes it.
 func (s *Store) SetCredential(schemeName, value string) error {
 	return s.updateAuth(func(store *AuthStore) {
+		if value == "" {
+			delete(store.Credentials, schemeName)
+			return
+		}
 		if store.Credentials == nil {
 			store.Credentials = map[string]string{}
 		}

@@ -11,10 +11,11 @@ import (
 
 // specGroup is one of the project's specs, as the info popup lists them.
 type specGroup struct {
-	ID     string // of the collection
-	Title  string
-	Spec   *openapi.ParsedSpec
-	Server int
+	ID    string // of the collection
+	Title string
+	Spec  *openapi.ParsedSpec
+	// Config has the selected server and those the user added.
+	Config *storage.Collection
 	// Auth replaces what is configured for the spec's schemes, if set.
 	Auth *storage.RequestAuth
 }
@@ -24,11 +25,11 @@ func (m Model) specGroups() []specGroup {
 	var groups []specGroup
 	for _, c := range m.Collections {
 		if spec := m.Specs[c.ID].ParsedSpec; spec != nil {
-			groups = append(groups, specGroup{c.ID, c.Name, spec, c.Server, c.Auth})
+			groups = append(groups, specGroup{c.ID, c.Name, spec, &c, c.Auth})
 		}
 	}
 	if len(groups) == 0 {
-		groups = []specGroup{{Title: m.Spec.Spec.Info.Title, Spec: m.Spec}}
+		groups = []specGroup{{Title: m.Spec.Spec.Info.Title, Spec: m.Spec, Config: &storage.Collection{}}}
 	}
 	return groups
 }
@@ -38,9 +39,12 @@ type serverRow struct {
 	openapi.Server
 	ID     string // of the collection
 	Index  int    // within its spec
+	Custom bool   // added by the user
 	Active bool
 	// Heading is the spec's title on its first row, if there are several.
 	Heading string
+	// Values are the variables that fill in the URL.
+	Values map[string]string
 }
 
 func (m Model) serverRows() []serverRow {
@@ -51,12 +55,17 @@ func (m Model) serverRows() []serverRow {
 		if len(servers) == 0 {
 			servers = []openapi.Server{{URL: "http://localhost", Description: "Default"}}
 		}
+		values := m.variables(g.ID)
 		for i, server := range servers {
-			row := serverRow{Server: server, ID: g.ID, Index: i, Active: i == g.Server}
+			row := serverRow{Server: server, ID: g.ID, Index: i, Active: i == g.Config.Server && g.Config.CustomServer == "", Values: values}
 			if i == 0 && len(groups) > 1 {
 				row.Heading = g.Title
 			}
 			rows = append(rows, row)
+		}
+		for _, url := range g.Config.Servers {
+			server := openapi.Server{URL: url, Description: "added by you"}
+			rows = append(rows, serverRow{Server: server, ID: g.ID, Custom: true, Active: url == g.Config.CustomServer, Values: values})
 		}
 	}
 	return rows
@@ -64,14 +73,29 @@ func (m Model) serverRows() []serverRow {
 
 // selectServer makes a row's server the active one of its spec.
 func (m Model) selectServer(row serverRow) Model {
-	if row.ID == "" && m.CollectionName == "" {
+	m, err := m.changeServers(row.ID, func(c *storage.Collection) {
+		c.CustomServer = ""
+		if row.Custom {
+			c.CustomServer = row.URL
+		} else {
+			c.Server = row.Index
+		}
+	})
+	return m.reportSave(err)
+}
+
+// changeServers changes a collection's selected or added servers.
+func (m Model) changeServers(id string, change func(*storage.Collection)) (Model, error) {
+	if id == "" && m.CollectionName == "" {
 		// Not stored: the next spec opened from here may be another one.
 		m.Collections = slices.Clone(m.Collections)
-		m.collection("").Server = row.Index
-		return m
+		if c := m.collection(""); c != nil {
+			change(c)
+		}
+		return m, nil
 	}
-	err := m.Store.UpdateCollection(row.ID, func(c *storage.Collection) { c.Server = row.Index })
-	return m.refreshSavedRequests().reportSave(err)
+	err := m.Store.UpdateCollection(id, change)
+	return m.refreshSavedRequests(), err
 }
 
 // authRow is a security scheme of one of the specs.

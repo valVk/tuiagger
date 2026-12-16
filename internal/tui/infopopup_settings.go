@@ -89,12 +89,12 @@ func (p settingsPanelState) Update(msg tea.KeyMsg, current storage.Settings) (ne
 	key := msg.String()
 	if p.Editing {
 		switch key {
-		case "esc":
-			p.Editing = false
-			return p, current, false, nil
-		case "enter":
+		case "enter", "esc":
 			if err := row.set(&current, strings.TrimSpace(p.Input.Value())); err != nil {
 				p.Status = err.Error()
+				if key == "esc" {
+					p.Editing, p.Status = false, "Not changed: "+p.Status
+				}
 				return p, current, false, nil
 			}
 			p.Editing = false
@@ -104,20 +104,20 @@ func (p settingsPanelState) Update(msg tea.KeyMsg, current storage.Settings) (ne
 		return p, current, false, cmd
 	}
 	switch key {
-	case "j", "down":
-		p.Cursor = min(p.Cursor+1, len(settings)-1)
-	case "k", "up":
-		p.Cursor = max(p.Cursor-1, 0)
-	case "enter":
+	case " ":
+		if row.toggle != nil {
+			row.toggle(&current)
+			return p, current, true, nil
+		}
+	case "enter", "i", "a":
 		if row.toggle != nil {
 			row.toggle(&current)
 			return p, current, true, nil
 		}
 		p.Editing, p.Status = true, ""
-		p.Input = textinput.New()
+		p.Input = newTextInput()
 		p.Input.Prompt = ""
-		p.Input.SetValue(row.get(current))
-		p.Input.Focus()
+		p.Input = startInsert(p.Input, row.get(current), key)
 	}
 	return p, current, false, nil
 }
@@ -126,7 +126,7 @@ func (p settingsPanelState) View(current storage.Settings, active bool, width in
 	title := boldStyle.Render("SETTINGS")
 	if active {
 		title = boldStyle.Foreground(activeBorderColor).Render("SETTINGS") + "  " +
-			dimStyle.Render("Tab: switch  j/k: move  Enter: change  Esc: close")
+			dimStyle.Render("j/k: move  i: change  Esc: close")
 	}
 	lines := []string{title, dimStyle.Render(strings.Repeat("─", width))}
 	for i, row := range settings {
@@ -138,7 +138,7 @@ func (p settingsPanelState) View(current storage.Settings, active bool, width in
 		value := row.get(current)
 		switch {
 		case selected && p.Editing:
-			value = p.Input.View()
+			value = inputView(p.Input, width-22)
 		case value == "":
 			value = dimStyle.Render(row.hint)
 		case row.label == "Verify TLS" && current.InsecureTLS:
@@ -179,23 +179,13 @@ func (m Model) handleSettingsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // problemsPanelState backs the info popup's PROBLEMS section.
 type problemsPanelState struct{ Scroll int }
 
-func (p problemsPanelState) Update(key string, count int) problemsPanelState {
-	switch key {
-	case "j", "down":
-		p.Scroll = min(p.Scroll+1, max(count-1, 0))
-	case "k", "up":
-		p.Scroll = max(p.Scroll-1, 0)
-	}
-	return p
-}
-
 func (p problemsPanelState) View(problems []string, active bool, width int) []string {
 	title := fmt.Sprintf("SPEC PROBLEMS (%d)", len(problems))
 	rule := dimStyle.Render(strings.Repeat("─", width))
 	if !active {
 		return []string{boldStyle.Render(title), rule}
 	}
-	lines := []string{boldStyle.Foreground(activeBorderColor).Render(title) + "  " + dimStyle.Render("Tab: switch  j/k: scroll  Esc: close"), rule}
+	lines := []string{boldStyle.Foreground(activeBorderColor).Render(title) + "  " + dimStyle.Render("j/k: scroll  Esc: close"), rule}
 	for _, problem := range problems[min(p.Scroll, len(problems)):] {
 		lines = append(lines, yellowStyle.Render("- ")+problem)
 	}

@@ -26,7 +26,7 @@ type schemaBrowserState struct {
 }
 
 func newSchemaBrowserState(c *openapi.Components) schemaBrowserState {
-	s := schemaBrowserState{Filter: textinput.New()}
+	s := schemaBrowserState{Filter: newTextInput()}
 	s.Filter.Prompt = "/ "
 	if c != nil {
 		s.Schemas, s.Names = c.Schemas, c.SchemaOrder
@@ -82,7 +82,7 @@ func (s schemaBrowserState) Update(msg tea.KeyMsg, height int) (schemaBrowserSta
 	switch key {
 	case "S", "esc":
 		return s, true, nil
-	case "f":
+	case "/":
 		s.Filtering = true
 		s.Filter.Focus()
 	case "j", "down":
@@ -128,9 +128,9 @@ func (s schemaBrowserState) View(height, width int) string {
 	names := s.visible()
 	title := boldStyle.Render("SCHEMAS") + dimStyle.Render(fmt.Sprintf(" %d/%d", min(s.Cursor+1, len(names)), len(names)))
 	if s.Filtering || s.Filter.Value() != "" {
-		title += "  " + s.Filter.View()
+		title += "  " + inputView(s.Filter, max(inner-lipgloss.Width(title)-2, 10))
 	}
-	title += dimStyle.Render("  j/k: move  J/K: scroll  f: filter  Esc: close")
+	title += dimStyle.Render("  j/k: move  J/K: scroll  /: filter  Esc: close")
 
 	start := max(0, min(s.Cursor-rows/2, len(names)-rows))
 	var left []string

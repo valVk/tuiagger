@@ -163,7 +163,7 @@ def setup_fake_home(tmp_home: str) -> None:
 
 Step = tuple[str, str, str]  # (description, keys-to-send, pattern-to-expect)
 
-SPEC_TITLE = "Swagger Petstore"  # internal/openapi/testdata/petstore.json's info.title prefix
+SPEC_TITLE = "Swagger Pets"  # internal/openapi/testdata/petstore.json's info.title prefix
 
 STEPS: list[Step] = [
     ("launch shows the left panel and header", "", SPEC_TITLE),
@@ -178,16 +178,16 @@ STEPS: list[Step] = [
     ("Esc exits try-it-out back to browse", "\x1b", r"Try it out \(t\)"),
     ("m opens the manual request builder", "m", r"MANUAL REQUEST"),
     ("Esc closes the manual request builder", "\x1b", SPEC_TITLE),
-    ("i opens the info popup", "i", r"SERVERS"),
+    (", opens the info popup", ",", r"SERVERS"),
     ("Tab switches info popup section", "\t", r"AUTH|ENVIRONMENTS"),
-    ("Tab reaches the settings", "\t\t", r"Enter: change"),
+    ("Tab reaches the settings", "\t\t", r"i: change"),
     ("Esc closes the info popup", "\x1b", SPEC_TITLE),
     ("H opens the history", "H", r"no requests executed yet"),
     ("Esc closes the history", "\x1b", SPEC_TITLE),
     ("I asks for OpenAPI specs", "I", r"ADD OPENAPI SPECS"),
     ("several paths can be typed", "~/shop.json ~/pay.json", r"pay\.json"),
     ("Enter adds both as collections", "\r", r"COLLECTION Shop(?:.|\n)*Added Shop.*Added Pay"),
-    ("a opens the collection's own auth", "a", r"AUTH OF Shop"),
+    ("A opens the collection's own auth", "A", r"AUTH OF Shop"),
     ("right picks the next type", "\x1b[C", r"none"),
     ("Enter saves the collection's auth", "\r", r"auth: none"),
     ("? opens the help cheatsheet", "?", r"KEYBOARD SHORTCUTS"),

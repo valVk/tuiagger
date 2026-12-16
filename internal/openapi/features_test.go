@@ -81,7 +81,7 @@ paths:
 		t.Errorf("path-level server: got %q", got)
 	}
 	s := p.Spec.Servers[3]
-	for value, want := range map[string]string{"": "https://eu.x.io", "us": "https://us.x.io", "bogus": "https://eu.x.io"} {
+	for value, want := range map[string]string{"": "https://eu.x.io", "us": "https://us.x.io", "unlisted": "https://unlisted.x.io"} {
 		if got := s.ResolvedURL(map[string]string{"r": value}); got != want {
 			t.Errorf("r=%q: got %q, want %q", value, got, want)
 		}

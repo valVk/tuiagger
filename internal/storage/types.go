@@ -49,6 +49,11 @@ type Collection struct {
 	Source string `json:"source,omitempty"`
 	// Server is the index of the selected server.
 	Server int `json:"server,omitempty"`
+	// Servers are URLs the user added to those of the spec. CustomServer is
+	// the selected one of them, "" if it is one of the spec's. A URL and not
+	// an index, as an update of the spec may bring more or fewer servers.
+	Servers      []string `json:"servers,omitempty"`
+	CustomServer string   `json:"customServer,omitempty"`
 	// Auth is nil to use what the spec asks for.
 	Auth *RequestAuth `json:"auth,omitempty"`
 	// Variables win over those of the active environment.

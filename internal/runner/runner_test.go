@@ -228,9 +228,40 @@ func TestHistoryRoundTripsSpecParameters(t *testing.T) {
 	if first.Failed() || url != "/p/a%20b?q=x%26y" || cookie != "c=1" {
 		t.Fatalf("sent %s, cookie %q, error %q", url, cookie, first.Response.Error)
 	}
-	again := FromSaved("", first.History.ManualRequestState, &openapi.Spec{Servers: req.Servers}, 0, nil)
+	again := FromSaved("", first.History.ManualRequestState, &openapi.Spec{Servers: req.Servers}, nil, nil)
 	Run(context.Background(), srv.Client(), env, again)
 	if got := srv.last.URL.String(); got != url || srv.last.Header.Get("Cookie") != cookie {
 		t.Errorf("replayed as %s", got)
+	}
+}
+
+func TestServerURL(t *testing.T) {
+	for text, want := range map[string]string{
+		" https://api.example.com/v1/ ":    "https://api.example.com/v1",
+		"http://{host}:{port}":             "http://{{host}}:{{port}}",
+		"https://{{env}}.example.com/{a}x": "https://{{env}}.example.com/{{a}}x",
+		"{{baseUrl}}":                      "{{baseUrl}}",
+		"api.example.com":                  "",
+		"ftp://example.com":                "",
+		"https://":                         "",
+		"https:///x":                       "",
+		"https://a b":                      "",
+		"https://example.com?x=1":          "",
+	} {
+		if got, err := ServerURL(text); got != want || (err != nil) != (want == "") {
+			t.Errorf("%q: got %q, %v", text, got, err)
+		}
+	}
+}
+
+func TestServersOfACollection(t *testing.T) {
+	spec := &openapi.Spec{Servers: []openapi.Server{{URL: "https://a"}, {URL: "https://b"}}}
+	for want, c := range map[string]*storage.Collection{
+		"https://a": nil, "https://b": {Server: 1}, "https://c": {Server: 1, CustomServer: "https://c"},
+	} {
+		req := FromSaved("x", storage.ManualRequestState{Path: "/"}, spec, c, nil)
+		if got := ResolveBaseURL(req.Servers, req.Server, nil); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }
