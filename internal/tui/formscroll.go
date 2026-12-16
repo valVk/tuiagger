@@ -22,7 +22,7 @@ func (m Model) formScrollKey(key string) (next Model, done bool) {
 		return m, true
 	case !m.FreeScroll || key == "e" || key == "esc":
 		return m, false
-	case strings.Contains(`JKGvyCFnNw=$\`, key):
+	case strings.Contains(`JKGvyY/nNw=$\`, key):
 		return m, false // for the response
 	}
 	// The first step only brings the form back: moving a row that was out of

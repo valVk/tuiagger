@@ -77,7 +77,7 @@ func tokenFlows(scheme openapi.SecurityScheme) []openapi.OAuthFlow {
 func newOAuthForm(name string, scheme openapi.SecurityScheme, saved storage.OAuthClient) oauthFormState {
 	f := oauthFormState{Active: true, Scheme: name, Flows: tokenFlows(scheme), discoveryURL: scheme.OpenIDConnectURL}
 	add := func(label, value string, secret bool) {
-		in := textinput.New()
+		in := newTextInput()
 		in.Prompt = ""
 		in.SetValue(value)
 		if secret {
@@ -203,7 +203,7 @@ func openBrowser(url string) error {
 	return exec.Command("xdg-open", url).Start()
 }
 
-func (f oauthFormState) View() []string {
+func (f oauthFormState) View(width int) []string {
 	flow := f.flow()
 	heading := "    " + boldStyle.Render("Get token") + dimStyle.Render("  flow: ") + cyanStyle.Render(flow.Type)
 	hints := "Tab: next field  Enter: request token  Esc: cancel"
@@ -229,7 +229,7 @@ func (f oauthFormState) View() []string {
 		if i == f.Focus {
 			cursor, style = "    "+cyanStyle.Render("> "), cyanStyle
 		}
-		lines = append(lines, cursor+style.Render(padRight(field.label, 15))+field.input.View())
+		lines = append(lines, cursor+style.Render(padRight(field.label, 15))+inputView(field.input, width-21))
 	}
 	return lines
 }

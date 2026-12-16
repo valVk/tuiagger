@@ -217,7 +217,7 @@ func yankCmd(text string) tea.Cmd {
 
 // curlHeadingLine matches the RESPONSE/REQUEST status line's own pattern —
 // a bold section label plus a right-side hint that becomes "[curl yanked]"
-// right after 'C' is pressed, same as the main status line's "[yanked]".
+// right after 'Y' is pressed, same as the main status line's "[yanked]".
 func curlHeadingLine(active, yankedCurl bool, shell request.Shell) string {
 	left := boldStyle.Render("CURL")
 	if shell != request.ShellPOSIX {
@@ -227,7 +227,7 @@ func curlHeadingLine(active, yankedCurl bool, shell request.Shell) string {
 	case yankedCurl:
 		left += lipgloss.NewStyle().Foreground(color2xx).Bold(true).Render("  [curl yanked]")
 	case active:
-		left += dimStyle.Render("  C: yank curl  $: shell")
+		left += dimStyle.Render("  Y: yank curl  $: shell")
 	}
 	return left
 }
@@ -415,7 +415,7 @@ func (v responseViewer) render(resp *request.Response, curl string, active bool,
 			// longer than one viewport — found via a user report that they
 			// "lost" the J/K hint (it used to only show once content
 			// overflowed, easy to miss that it's there at all otherwise).
-			lines = append(lines, dimStyle.Render("J/K: move  g/G: ends  v: select  y: yank  w: save  F: find  =: to variable"))
+			lines = append(lines, dimStyle.Render("J/K: move  g/G: ends  v: select  y: yank  w: save  /: find  =: to variable"))
 		}
 	}
 

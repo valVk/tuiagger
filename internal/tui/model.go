@@ -216,7 +216,7 @@ func (m Model) named(collections []storage.Collection) []storage.Collection {
 	c := &collections[i]
 	c.Name = cmp.Or(c.Name, runner.SpecTitle(m.Spec))
 	if before := m.collection(""); m.CollectionName == "" && before != nil {
-		c.Server = before.Server // see selectServer
+		c.Server, c.Servers, c.CustomServer = before.Server, before.Servers, before.CustomServer // see changeServers
 	}
 	return collections
 }
@@ -257,13 +257,21 @@ func computeFolders(specs map[string]collectionSpec, customTags []storage.Custom
 // in the app — used to keep single-character bindings like 'q' from being
 // swallowed as a global shortcut while the user is typing.
 func (m Model) isEditingText() bool {
+	return m.inInsertMode() ||
+		m.Manual.ShowSaveDialog || m.Mode == ModeRenameTag || m.Mode == ModeCollectionPrompt || m.CollectionAuth.Form.Active ||
+		m.Search.Typing || (m.ShowSchemas && m.Schemas.Filtering) ||
+		m.Viewer.Prompt != promptNone || m.Manual.AuthForm.Active ||
+		m.Info.Auth.Form.Active || m.Info.Environments.AddingEnv
+}
+
+// inInsertMode reports whether a value is being edited in its place, where
+// Esc keeps what was typed. Dialogs and prompts are left out: there it
+// cancels.
+func (m Model) inInsertMode() bool {
 	return m.TryIt.HeaderTable.Editing || m.Manual.HeaderTable.Editing ||
 		m.TryIt.EditingPath || m.TryIt.ParamEditing || m.TryIt.EditingBody ||
 		m.Manual.EditingPath || m.Manual.ParamEditing || m.Manual.EditingBody ||
-		m.Manual.ShowSaveDialog || m.Mode == ModeRenameTag || m.Mode == ModeCollectionPrompt || m.CollectionAuth.Form.Active ||
-		m.Search.Typing || (m.ShowSchemas && m.Schemas.Filtering) ||
-		m.Viewer.Prompt != promptNone || m.Manual.AuthForm.Active || m.Info.Settings.Editing ||
-		m.Info.Auth.Editing || m.Info.Auth.Form.Active || m.Info.Environments.InsertingVar || m.Info.Environments.AddingEnv
+		m.Info.Servers.Editing || m.Info.Settings.Editing || m.Info.Auth.Editing || m.Info.Environments.InsertingVar
 }
 
 func (m Model) isCustomTag(name string) bool {

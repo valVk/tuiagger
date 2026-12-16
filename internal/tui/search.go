@@ -60,7 +60,7 @@ func matchesAll(terms []string, fields ...string) bool {
 
 func (m Model) enterSearch() Model {
 	m.ActivePanel = PanelLeft
-	m.Search.Input = textinput.New()
+	m.Search.Input = newTextInput()
 	m.Search.Input.Prompt = "/ "
 	m.Search.Input.Placeholder = "path, method, summary, tag"
 	m.Search.Input.SetValue(m.Search.Query)

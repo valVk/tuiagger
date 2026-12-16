@@ -53,7 +53,7 @@ func TestHelpPopupBlocksOtherKeysWhileOpen(t *testing.T) {
 
 func TestHelpPopupScrollClamped(t *testing.T) {
 	m := step(sizedModel(t), "?")
-	m = step(m, "k") // already at top, must clamp not go negative
+	m = step(m, "g", "k") // already at top, must clamp not go negative
 	if m.Help.Scroll != 0 {
 		t.Errorf("expected scroll clamped at 0, got %d", m.Help.Scroll)
 	}
@@ -69,7 +69,7 @@ func TestHelpPopupScrollClamped(t *testing.T) {
 
 func TestInfoPopupOpensAndCloses(t *testing.T) {
 	m := sizedModel(t)
-	m = step(m, "i")
+	m = step(m, ",")
 	if !m.ShowInfo {
 		t.Fatalf("expected info popup open")
 	}
@@ -80,14 +80,14 @@ func TestInfoPopupOpensAndCloses(t *testing.T) {
 	if !strings.Contains(out, "SERVERS") {
 		t.Errorf("expected servers section, got:\n%s", out)
 	}
-	m = step(m, "i")
+	m = step(m, ",")
 	if m.ShowInfo {
 		t.Errorf("expected 'i' to close the info popup (matches InfoPopup.tsx's own 'i' close binding)")
 	}
 }
 
 func TestInfoPopupClosesOnEsc(t *testing.T) {
-	m := step(sizedModel(t), "i", "esc")
+	m := step(sizedModel(t), ",", "esc")
 	if m.ShowInfo {
 		t.Errorf("expected esc to close info popup")
 	}
@@ -98,7 +98,7 @@ func TestInfoPopupServerSelectionUpdatesSelectedServerAndCloses(t *testing.T) {
 	if len(m.Spec.Spec.Servers) < 1 {
 		t.Skip("fixture has no servers")
 	}
-	m = step(m, "i", "enter")
+	m = step(m, ",", "enter")
 	if m.ShowInfo {
 		t.Errorf("expected Enter to close the info popup, matching useServersKeyboard.ts")
 	}
@@ -108,7 +108,7 @@ func TestInfoPopupServerSelectionUpdatesSelectedServerAndCloses(t *testing.T) {
 }
 
 func TestInfoPopupTabCyclesSections(t *testing.T) {
-	m := step(sizedModel(t), "i")
+	m := step(sizedModel(t), ",")
 	first := m.Info.Section
 	m = step(m, "tab")
 	if m.Info.Section == first {
@@ -121,7 +121,7 @@ func TestInfoPopupSkipsAuthWhenNoSecuritySchemes(t *testing.T) {
 	if m.Spec.Spec.Components != nil && len(m.Spec.Spec.Components.SecuritySchemes) > 0 {
 		t.Skip("fixture has security schemes; this test wants none")
 	}
-	m = step(m, "i", "tab")
+	m = step(m, ",", "tab")
 	if m.Info.Section == infoAuth {
 		t.Errorf("expected auth section to be skipped when there are no security schemes")
 	}

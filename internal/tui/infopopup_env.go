@@ -48,6 +48,8 @@ type environmentsPanelState struct {
 	// Deleting is the environment waiting for a confirmation, if any. A
 	// name, as another tuiagger may change the positions meanwhile.
 	Deleting string
+	// DeletingVar is the same for a variable of the selected environment.
+	DeletingVar string
 
 	AddingEnv    bool
 	NewNameInput textinput.Model
@@ -103,20 +105,16 @@ func (e environmentsPanelState) UpdateListKey(key string, store *storage.Store) 
 
 	envs := e.Envs.Environments
 	switch key {
-	case "j", "down":
-		e.Cursor = min(e.Cursor+1, max(len(envs)-1, 0))
-	case "k", "up":
-		e.Cursor = max(e.Cursor-1, 0)
 	case "enter":
 		if len(envs) > 0 && store != nil {
 			return e.saved(store.SetActiveEnvironment(e.selected().Name), store)
 		}
-	case "e":
+	case "i", "a":
 		if len(envs) > 0 {
 			e.SubView = envViewEdit
 			e.VarCursor = 0
 		}
-	case "n":
+	case "o":
 		e.AddingEnv = true
 		e.NewNameInput.SetValue("")
 		e.NewNameInput.Focus()
@@ -133,8 +131,13 @@ func (e environmentsPanelState) UpdateListKey(key string, store *storage.Store) 
 func (e environmentsPanelState) UpdateDeleteKey(key string, store *storage.Store) environmentsPanelState {
 	switch key {
 	case "n", "esc":
-		e.Deleting = ""
+		e.Deleting, e.DeletingVar = "", ""
 	case "y":
+		if name := e.DeletingVar; name != "" {
+			e.DeletingVar = ""
+			e.VarCursor = max(0, e.VarCursor-1)
+			return e.saved(store.DeleteEnvironmentVariable(e.selected().Name, name), store)
+		}
 		name := e.Deleting
 		e.Deleting = ""
 		e.Cursor = max(0, e.Cursor-1)
@@ -187,14 +190,17 @@ func (e environmentsPanelState) updateEditNavKey(key string, store *storage.Stor
 		e.VarCursor = min(e.VarCursor+1, totalRows-1)
 	case "k", "up":
 		e.VarCursor = max(e.VarCursor-1, 0)
-	case "i":
+	case "i", "a", "o":
 		keys := sortedVarKeys(vars)
+		if key == "o" {
+			e.VarCursor = varCount
+		}
 		if e.VarCursor < len(keys) {
 			k := keys[e.VarCursor]
 			e.EditingKey = k
 			e.IsNewVar = false
-			e.KeyInput.SetValue(k)
-			e.ValueInput.SetValue(vars[k])
+			e.KeyInput = startInsert(e.KeyInput, k, key)
+			e.ValueInput = startInsert(e.ValueInput, vars[k], key)
 		} else {
 			e.EditingKey = ""
 			e.IsNewVar = true
@@ -209,9 +215,8 @@ func (e environmentsPanelState) updateEditNavKey(key string, store *storage.Stor
 	case "x":
 		keys := sortedVarKeys(vars)
 		if e.VarCursor < len(keys) && store != nil {
-			key := keys[e.VarCursor]
-			e.VarCursor = max(0, e.VarCursor-1)
-			return e.saved(store.DeleteEnvironmentVariable(e.selected().Name, key), store)
+			e.DeletingVar = keys[e.VarCursor]
+			return e
 		}
 	}
 	return e.reload(store)
@@ -230,16 +235,18 @@ func (e environmentsPanelState) UpdateVarEditKey(msg tea.KeyMsg, store *storage.
 			e.KeyInput.Focus()
 		}
 		return e, nil
-	case "esc":
-		e.InsertingVar = false
-		e.Status = ""
-		return e, nil
-	case "enter":
+	case "enter", "esc":
+		e.InsertingVar = msg.String() != "esc"
 		key := storage.VariableName(e.KeyInput.Value())
 		e.Status = ""
 		if key != "" && store != nil {
 			if err := store.SetEnvironmentVariable(e.selected().Name, key, e.ValueInput.Value()); err != nil {
 				return e.saved(err, store), nil
+			}
+			if old := e.EditingKey; old != "" && old != key {
+				if err := store.DeleteEnvironmentVariable(e.selected().Name, old); err != nil {
+					return e.saved(err, store), nil
+				}
 			}
 		}
 		e.InsertingVar = false
@@ -267,9 +274,9 @@ func sortedVarKeys(vars map[string]string) []string {
 func (e environmentsPanelState) View(active bool, width int) []string {
 	title := boldStyle.Render("ENVIRONMENTS")
 	if active {
-		hint := "Tab: switch  j/k: move  Enter: activate  e: edit  n: new  x: del"
+		hint := "j/k: move  Enter: activate  i: edit  o: new  x: del"
 		if e.SubView == envViewEdit {
-			hint = "j/k: move  i: edit  x: del  Esc: back"
+			hint = "j/k: move  i: edit  o: add  x: del  Esc: back"
 		}
 		title = boldStyle.Foreground(activeBorderColor).Render("ENVIRONMENTS") + "  " + dimStyle.Render(hint)
 	}
@@ -281,13 +288,16 @@ func (e environmentsPanelState) View(active bool, width int) []string {
 	if e.Deleting != "" {
 		lines = append(lines, yellowStyle.Render(truncate("  Delete the environment "+e.Deleting+" with its variables? y / n", width)))
 	}
-	if active && e.SubView == envViewEdit {
-		return append(lines, e.viewVarTable()...)
+	if e.DeletingVar != "" {
+		lines = append(lines, yellowStyle.Render(truncate("  Delete the variable "+e.DeletingVar+"? y / n", width)))
 	}
-	return append(lines, e.viewList(active)...)
+	if active && e.SubView == envViewEdit {
+		return append(lines, e.viewVarTable(width)...)
+	}
+	return append(lines, e.viewList(active, width)...)
 }
 
-func (e environmentsPanelState) viewList(active bool) []string {
+func (e environmentsPanelState) viewList(active bool, width int) []string {
 	envs, activeIdx := e.Envs.Environments, e.Envs.ActiveIndex
 	var lines []string
 	for i, entry := range envs {
@@ -306,9 +316,9 @@ func (e environmentsPanelState) viewList(active bool) []string {
 
 	if active {
 		if e.AddingEnv {
-			lines = append(lines, cyanStyle.Render("> ")+e.NewNameInput.View())
+			lines = append(lines, cyanStyle.Render("> ")+inputView(e.NewNameInput, width-2))
 		} else {
-			lines = append(lines, dimStyle.Render("  [ n: new environment ]"))
+			lines = append(lines, dimStyle.Render("  [ o: new environment ]"))
 		}
 	}
 	if len(envs) == 0 && !e.AddingEnv {
@@ -317,7 +327,7 @@ func (e environmentsPanelState) viewList(active bool) []string {
 	return lines
 }
 
-func (e environmentsPanelState) viewVarTable() []string {
+func (e environmentsPanelState) viewVarTable(width int) []string {
 	env := e.selected()
 	keys := sortedVarKeys(env.Variables)
 
@@ -337,7 +347,7 @@ func (e environmentsPanelState) viewVarTable() []string {
 		}
 		name := k
 		if isEditing && e.VarField == "key" {
-			name = e.KeyInput.View()
+			name = inputView(e.KeyInput, 23)
 		}
 		// Captured values come from servers.
 		value := strings.ReplaceAll(request.Printable(env.Variables[k]), "\n", " ")
@@ -346,7 +356,7 @@ func (e environmentsPanelState) viewVarTable() []string {
 		}
 		valueStyle := lipgloss.NewStyle().Foreground(color2xx)
 		if isEditing && e.VarField == "value" {
-			value = e.ValueInput.View()
+			value = inputView(e.ValueInput, width-26)
 			valueStyle = lipgloss.NewStyle()
 		}
 		lines = append(lines, cursor+padRight(nameStyle.Render(name), 24)+padRight(valueStyle.Render(value), 30))
@@ -359,19 +369,19 @@ func (e environmentsPanelState) viewVarTable() []string {
 		cursor = cyanStyle.Render("> ")
 	}
 	if isAdding {
-		name := e.KeyInput.View()
+		name := inputView(e.KeyInput, 23)
 		if e.VarField != "key" {
 			name = cyanStyle.Render(displayOr(e.KeyInput.Value(), "-"))
 		}
 		value := dimStyle.Render("-")
 		if e.VarField == "value" {
-			value = e.ValueInput.View()
+			value = inputView(e.ValueInput, width-26)
 		}
 		lines = append(lines, cursor+padRight(name, 24)+padRight(value, 30))
 	} else {
 		label := dimStyle.Render("[ + ]")
 		if isCurAdd {
-			label = cyanStyle.Render("[ i: add variable ]")
+			label = cyanStyle.Render("[ o: add variable ]")
 		}
 		lines = append(lines, cursor+label)
 	}

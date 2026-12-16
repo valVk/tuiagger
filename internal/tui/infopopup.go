@@ -67,10 +67,17 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Tab/Esc section-switching ever sees the keystroke, so a value like
 	// "internal" doesn't close the popup on its 'i', switch sections on its
 	// (nonexistent) Tab, etc.
+	if m.Info.Servers.Editing || m.Info.Servers.Deleting != nil {
+		return m.handleServersKey(msg)
+	}
 	if m.Info.Auth.Editing {
 		var cmd tea.Cmd
 		m.Info.Auth, cmd = m.Info.Auth.UpdateEdit(msg, m.Store)
 		return m, cmd
+	}
+	if m.Info.Auth.Clearing != "" {
+		m.Info.Auth = m.Info.Auth.UpdateClearKey(msg.String(), m.Store)
+		return m, nil
 	}
 	if m.Info.Auth.Form.Active {
 		return m.handleOAuthFormKey(msg)
@@ -86,7 +93,7 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
-	if m.Info.Environments.Deleting != "" {
+	if m.Info.Environments.Deleting != "" || m.Info.Environments.DeletingVar != "" {
 		m.Info.Environments = m.Info.Environments.UpdateDeleteKey(msg.String(), m.Store)
 		return m, nil
 	}
@@ -97,17 +104,8 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	key := msg.String()
 	inEnvEdit := m.Info.Section == infoEnvironments && m.Info.Environments.SubView == envViewEdit
-	// TS's InfoPopup.tsx closes on 'i' everywhere except inside the
-	// environment variable table (`key.escape || (input === 'i' &&
-	// !(section === 'environments' && envView === 'edit'))`) — but its Esc
-	// always closes the *whole* popup, even from env edit view, because
-	// useEnvironmentsKeyboard.ts has no escape case there at all. That
-	// leaves no way back to the environment list short of closing and
-	// reopening the popup. CLAUDE.md/HelpPopup.tsx both document "Esc: back
-	// to list" as the intended shortcut, so — deliberately diverging from
-	// the TS source here — Esc backs out of edit view first and only closes
-	// the popup on a second press.
-	if key == "i" && !inEnvEdit {
+	// Esc leaves an environment's variables first.
+	if key == "," {
 		m.ShowInfo = false
 		return m, nil
 	}
@@ -115,25 +113,24 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ShowInfo = false
 		return m, nil
 	}
-	if key == "tab" {
-		m.Info.Section = m.nextInfoSection()
+	switch key {
+	case "tab":
+		m = m.jumpInfoSection(1)
 		return m, nil
+	case "shift+tab":
+		m = m.jumpInfoSection(-1)
+		return m, nil
+	case "j", "down", "k", "up", "g", "G":
+		if !inEnvEdit {
+			return m.moveInInfo(key), nil
+		}
 	}
 
 	switch m.Info.Section {
 	case infoServers:
-		var selected int
-		var closePopup bool
-		rows := m.serverRows()
-		m.Info.Servers, selected, closePopup = m.Info.Servers.Update(key, rows)
-		if selected >= 0 && selected < len(rows) {
-			m = m.selectServer(rows[selected])
-		}
-		if closePopup {
-			m.ShowInfo = false
-		}
+		return m.handleServersKey(msg)
 	case infoAuth:
-		if key == "o" {
+		if key == "t" {
 			return m.enterOAuthForm(), nil
 		}
 		var keys []string
@@ -145,13 +142,75 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Info.Environments = m.Info.Environments.UpdateListKey(key, m.Store)
 	case infoSettings:
 		return m.handleSettingsKey(msg)
-	case infoProblems:
-		m.Info.Problems = m.Info.Problems.Update(key, len(m.specProblems()))
 	}
 	return m, nil
 }
 
-func (m Model) nextInfoSection() infoSection {
+// jumpInfoSection goes step sections further, around the ends.
+func (m Model) jumpInfoSection(step int) Model {
+	order := m.infoSections()
+	i := max(slices.Index(order, m.Info.Section), 0)
+	m.Info.Section = order[(i+step+len(order))%len(order)]
+	m.Info.Environments.SubView = envViewList
+	return m
+}
+
+// infoCursor is the selected row of a section and how many rows it has.
+func (m *Model) infoCursor(s infoSection) (cursor *int, rows int) {
+	switch s {
+	case infoAuth:
+		return &m.Info.Auth.Cursor, len(m.authRows())
+	case infoEnvironments:
+		return &m.Info.Environments.Cursor, len(m.Info.Environments.Envs.Environments)
+	case infoSettings:
+		return &m.Info.Settings.Cursor, len(settings)
+	case infoProblems:
+		return &m.Info.Problems.Scroll, len(m.specProblems())
+	}
+	return &m.Info.Servers.Cursor, len(m.serverRows())
+}
+
+// moveInInfo moves through the rows of all sections as one list, which ends
+// at the first and the last row. A section without rows is one stop, as
+// something can be added to it.
+func (m Model) moveInInfo(key string) Model {
+	order := m.infoSections()
+	i := max(slices.Index(order, m.Info.Section), 0)
+	first := func(i int) {
+		m.Info.Section = order[i]
+		cursor, _ := m.infoCursor(order[i])
+		*cursor = 0
+	}
+	last := func(i int) {
+		m.Info.Section = order[i]
+		cursor, rows := m.infoCursor(order[i])
+		*cursor = max(rows-1, 0)
+	}
+	cursor, rows := m.infoCursor(order[i])
+	switch key {
+	case "j", "down":
+		if *cursor < rows-1 {
+			*cursor++
+		} else if i < len(order)-1 {
+			first(i + 1)
+		}
+	case "k", "up":
+		if *cursor > 0 {
+			*cursor--
+		} else if i > 0 {
+			last(i - 1)
+		}
+	case "g":
+		first(0)
+	case "G":
+		last(len(order) - 1)
+	}
+	m.Info.Servers.Status, m.Info.Environments.Status = "", ""
+	return m
+}
+
+// infoSections lists the sections shown, from top to bottom.
+func (m Model) infoSections() []infoSection {
 	order := []infoSection{infoServers}
 	if len(m.authRows()) > 0 {
 		order = append(order, infoAuth)
@@ -160,12 +219,7 @@ func (m Model) nextInfoSection() infoSection {
 	if len(m.specProblems()) > 0 {
 		order = append(order, infoProblems)
 	}
-	for i, s := range order {
-		if s == m.Info.Section {
-			return order[(i+1)%len(order)]
-		}
-	}
-	return infoServers
+	return order
 }
 
 func (m Model) renderInfoPopup(height, width int) string {
@@ -208,13 +262,13 @@ func (m Model) renderInfoPopup(height, width int) string {
 		section(infoProblems, m.Info.Problems.View(problems, m.Info.Section == infoProblems, inner))
 	}
 
-	// Too tall for the terminal: start at the section being used, or further
-	// down if its selected row would be out of sight.
+	// Too tall for the terminal: scroll along with the selected row, leaving
+	// more room below it, where forms open.
 	if len(lines) > height {
 		start := min(activeStart, len(lines)-height)
 		for i := activeStart; i < len(lines); i++ {
 			if strings.HasPrefix(ansi.Strip(lines[i]), "> ") {
-				start = max(start, min(i-height/2, len(lines)-height))
+				start = max(min(i-height/3, len(lines)-height), 0)
 				break
 			}
 		}

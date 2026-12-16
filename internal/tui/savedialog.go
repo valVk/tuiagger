@@ -57,7 +57,7 @@ func (m Model) saveTargets() []saveTarget {
 func newSaveDialogState(targets []saveTarget, draft manualState) saveDialogState {
 	target := max(slices.IndexFunc(targets, func(t saveTarget) bool { return t.CollectionID == draft.CollectionID }), 0)
 	tags := targets[target].Tags
-	name := textinput.New()
+	name := newTextInput()
 	name.Placeholder = "request name"
 	name.Focus()
 	tagIndex := 0
@@ -68,7 +68,7 @@ func newSaveDialogState(targets []saveTarget, draft manualState) saveDialogState
 		tagIndex = max(slices.Index(tags, draft.Folder), 0)
 	}
 
-	newTag := textinput.New()
+	newTag := newTextInput()
 	newTag.Placeholder = "new tag name"
 
 	return saveDialogState{
@@ -262,7 +262,7 @@ func (s saveDialogState) View(height, width int) string {
 	if s.Focus == "name" {
 		nameStyle = cyanStyle
 	}
-	nameLine := nameStyle.Render(nameLabel) + s.NameInput.View()
+	nameLine := nameStyle.Render(nameLabel) + inputView(s.NameInput, 48)
 
 	collectionLine := ""
 	if len(s.Targets) > 1 {
@@ -283,7 +283,7 @@ func (s saveDialogState) View(height, width int) string {
 	}
 	var tagValue string
 	if s.NewTagMode {
-		tagValue = s.NewTagInput.View()
+		tagValue = inputView(s.NewTagInput, 48)
 	} else {
 		current := s.currentTag()
 		if current == "" {

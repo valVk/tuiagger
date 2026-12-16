@@ -83,7 +83,7 @@ func (f authFormState) labels() []string {
 func (f authFormState) withFields() authFormState {
 	f.Inputs = nil
 	for range f.labels() {
-		input := textinput.New()
+		input := newTextInput()
 		input.Prompt = ""
 		f.Inputs = append(f.Inputs, input)
 	}
@@ -179,7 +179,7 @@ func (f authFormState) View(height, width int) string {
 	choice := func(value string) string { return dimStyle.Render("← ") + value + dimStyle.Render(" →") }
 	row("Type", choice(f.Types[f.Type]))
 	for i, label := range f.labels() {
-		row(label, f.Inputs[i].View())
+		row(label, inputView(f.Inputs[i], 50))
 	}
 	if f.Types[f.Type] == storage.AuthAPIKey {
 		row("Sent in", choice(apiKeyLocations[f.In]))

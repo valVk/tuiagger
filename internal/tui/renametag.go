@@ -20,7 +20,7 @@ type renameTagState struct {
 }
 
 func (m Model) enterRenameTag(tag listGroup) Model {
-	input := textinput.New()
+	input := newTextInput()
 	input.SetValue(tag.Tag)
 	input.Focus()
 	m.RenameTag = renameTagState{CollectionID: tag.CollectionID, TagName: tag.Tag, Input: input}
@@ -86,7 +86,7 @@ func (s renameTagState) View(height, width int) string {
 		lipgloss.NewStyle().Bold(true).Foreground(activeBorderColor).Render("RENAME TAG"),
 		"",
 		dimStyle.Render("Old: ")+s.TagName,
-		cyanStyle.Render("New: ")+s.Input.View(),
+		cyanStyle.Render("New: ")+inputView(s.Input, 41),
 		"",
 		dimStyle.Render("Enter: save  Esc: cancel"),
 	)

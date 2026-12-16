@@ -104,7 +104,7 @@ func TestResponseStaysWithItsEndpoint(t *testing.T) {
 func TestResponseSearchAndFilter(t *testing.T) {
 	m, _ := loginModel(t)
 	m = press(m, runeKey('e'))
-	m = step(typeText(step(m, "F"), "ALPHA"), "enter")
+	m = step(typeText(step(m, "/"), "ALPHA"), "enter")
 	first := m.Viewer.Cursor
 	if !strings.Contains(m.Viewer.Lines[first], `"alpha"`) {
 		t.Fatalf("cursor on %q", m.Viewer.Lines[first])
@@ -122,7 +122,7 @@ func TestResponseSearchAndFilter(t *testing.T) {
 	if m = step(m, "N"); m.Viewer.Cursor != first {
 		t.Error("N does not reach the previous match")
 	}
-	m = step(typeText(step(m, "F"), ".user"), "enter")
+	m = step(typeText(step(m, "/"), ".user"), "enter")
 	if got := strings.Join(m.Viewer.Lines, ""); got != `{  "id": 7}` {
 		t.Errorf("filtered to %q", got)
 	}
@@ -134,7 +134,7 @@ func TestResponseSearchAndFilter(t *testing.T) {
 	if len(m.Viewer.Lines) < 5 || m.Viewer.Filter != "" {
 		t.Error("esc did not restore the whole body")
 	}
-	m = step(typeText(step(m, "F"), ".nope"), "enter")
+	m = step(typeText(step(m, "/"), ".nope"), "enter")
 	if m.Notice == "" || len(m.Viewer.Lines) < 5 {
 		t.Error("a path without a value must leave the body alone and say so")
 	}
@@ -171,7 +171,7 @@ func TestHistoryOpensInBuilder(t *testing.T) {
 	if m.Mode != ModeManual || m.Manual.Method != "POST" || m.Manual.Path != "/login" {
 		t.Errorf("builder has %s %s", m.Manual.Method, m.Manual.Path)
 	}
-	m = step(m, "esc", "H", "x", "x", "enter", "esc")
+	m = step(m, "esc", "H", "x", "y", "x", "y", "enter", "esc")
 	if n := len(m.Store.LoadHistory().Entries); n != 0 || m.ShowHistory {
 		t.Errorf("%d entries left", n)
 	}
@@ -179,7 +179,7 @@ func TestHistoryOpensInBuilder(t *testing.T) {
 
 func TestManualAuthAndPathParamsAreSaved(t *testing.T) {
 	m, last := loginModel(t)
-	m = step(m, "m", "a", "right", "right", "tab") // inherit -> none -> bearer
+	m = step(m, "m", "A", "right", "right", "tab") // inherit -> none -> bearer
 	m = step(typeText(m, "{{tk}}"), "enter")
 	if m.Manual.Auth == nil || m.Manual.Auth.Type != storage.AuthBearer {
 		t.Fatalf("auth %+v", m.Manual.Auth)
@@ -204,7 +204,7 @@ func TestManualAuthAndPathParamsAreSaved(t *testing.T) {
 		t.Errorf("reopened with %+v", again.Manual.Params)
 	}
 	// Every type of the form can be reached and cancelled.
-	m = step(again, "a", "left", "left", "tab", "tab", "right", "shift+tab", "down", "up", "esc")
+	m = step(again, "A", "left", "left", "tab", "tab", "right", "shift+tab", "down", "up", "esc")
 	if m.Manual.Auth.Type != storage.AuthBearer {
 		t.Error("esc changed the auth")
 	}
@@ -239,11 +239,11 @@ func TestAcceptPicker(t *testing.T) {
 	if got := last.Header.Get("Accept"); got != "application/json" {
 		t.Errorf("default Accept %q", got)
 	}
-	m = press(step(m, "A"), runeKey('e'))
+	m = press(step(m, "T"), runeKey('e'))
 	if got := last.Header.Get("Accept"); got != "application/xml" {
 		t.Errorf("picked Accept %q", got)
 	}
-	if m = step(m, "h", "j", "A"); !strings.Contains(m.Notice, "Only one") {
+	if m = step(m, "h", "j", "l", "T"); !strings.Contains(m.Notice, "Only one") {
 		t.Errorf("notice %q", m.Notice)
 	}
 }
@@ -368,8 +368,8 @@ func TestNewScreensFitTerminal(t *testing.T) {
 		next, _ := m.Update(size)
 		base := next.(Model)
 		for name, view := range map[string]Model{
-			"response": base, "history": step(base, "H"), "manual": step(base, "m"), "auth": step(base, "m", "a"),
-			"find": step(base, "F"), "capture": step(base, "J", "="), "settings": gotoInfoSection(base, infoSettings), "help": step(base, "?"),
+			"response": base, "history": step(base, "H"), "manual": step(base, "m"), "auth": step(base, "m", "A"),
+			"find": step(base, "/"), "capture": step(base, "J", "="), "settings": gotoInfoSection(base, infoSettings), "help": step(base, "?"),
 		} {
 			w, h := lipgloss.Size(view.View())
 			if w > size.Width || h > size.Height {
@@ -417,7 +417,7 @@ func TestDisableAddedParameter(t *testing.T) {
 			} else {
 				m.TryIt.ParamCursor = len(sortedParameters(m.TryIt.Endpoint.Operation.Parameters))
 			}
-			if m = step(m, "d"); added()[0].Enabled != want {
+			if m = step(m, " "); added()[0].Enabled != want {
 				t.Errorf("%s: enabled is not %v", mode, want)
 			}
 		}
@@ -428,7 +428,7 @@ func TestDeleteEnvironmentAsks(t *testing.T) {
 	m := modelWithStore(t)
 	m.Store.AddEnvironment("dev")
 	m.Store.AddEnvironment("prod")
-	m = step(m, "i")
+	m = step(m, ",")
 	for m.Info.Section != infoEnvironments {
 		m = step(m, "tab")
 	}
@@ -450,13 +450,13 @@ func TestEditedRowsHaveOneArrow(t *testing.T) {
 	m := endpointWithParamsModel(t)
 	m.Store = modelWithStore(t).Store
 	m.Store.AddEnvironment("dev")
-	env := step(m, "i")
+	env := step(m, ",")
 	for env.Info.Section != infoEnvironments {
 		env = step(env, "tab")
 	}
 	for name, m := range map[string]Model{
-		"new environment":    step(env, "n"),
-		"new variable":       step(env, "e", "i"),
+		"new environment":    step(env, "o"),
+		"new variable":       step(env, "i", "i"),
 		"parameter":          step(m, "t", "i"),
 		"manual parameter":   step(m, "m", "i"),
 		"header":             step(m, "m", "k", "i"),

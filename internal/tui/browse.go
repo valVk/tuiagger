@@ -2,6 +2,7 @@ package tui
 
 import (
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -25,50 +26,6 @@ import (
 func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 
-	// R/D on a custom tag, E/D on a saved request, and 'e' quick-execute all
-	// work regardless of which panel is active, matching
-	// useAppKeyboard.ts's browse-mode handler (checked ahead of h/l/j/k
-	// navigation) — 'e' in particular is bound in a useInput with
-	// isActive: mode === 'browse' only, no panel check, so it must work
-	// from the left panel too, not just after pressing 'l' first.
-	if item := m.selectedItem(); item != nil {
-		switch {
-		case key == "R" && m.canRename(*item):
-			if item.Type == ItemCollection {
-				return m.enterCollectionPrompt(promptRenameCollection, item.CollectionID, item.Collection.Name), nil
-			}
-			return m.enterRenameTag(item.group()), nil
-		case key == "D" && item.Type == ItemCollection && item.CollectionID == "" && m.CollectionName == "":
-			m.Notice = "Not deleted: this spec was opened from " + m.Source + ", not from a saved project"
-			return m, nil
-		case key == "D" && m.canRename(*item):
-			confirm := *item
-			m.DeleteConfirm = &confirm
-			return m, nil
-		case key == "a" && item.Type == ItemCollection:
-			return m.enterCollectionAuth(item.Collection), nil
-		case key == "s" && item.Type == ItemCollection:
-			return m.cycleCollectionServer(item.Collection), nil
-		case key == "V" && item.Type == ItemCollection:
-			return m, editVariablesCmd(item.Collection)
-		case key == "E" && item.Type == ItemSavedRequest:
-			return m.enterManualEdit(item.SavedRequest), nil
-		case key == "D" && item.Type == ItemSavedRequest:
-			return m.confirmDeleteRequest(item.SavedRequest), nil
-		case item.Type == ItemEndpoint && item.Endpoint.Webhook && (key == "e" || key == "t"):
-			m.Notice = "Webhooks are sent by the API, there is nothing to call"
-			return m, nil
-		case key == "e" && item.Type == ItemEndpoint:
-			return m.quickExecute(item.Endpoint)
-		case key == "e" && item.Type == ItemSavedRequest:
-			return m.savedRequestExecute(item.SavedRequest)
-		case key == "A" && item.Type == ItemEndpoint:
-			return m.cycleAccept(item.Endpoint), nil
-		case (key == "<" || key == ">") && (item.Type == ItemEndpoint || item.Type == ItemSavedRequest):
-			return m, m.editScriptCmd(key)
-		}
-	}
-
 	switch key {
 	case "ctrl+r":
 		c := m.collection(m.currentCollectionID())
@@ -87,9 +44,9 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.reloadCmd()
 	case "?":
 		m.ShowHelp = true
-		m.Help = helpPopupState{}
+		m.Help = helpPopupState{Scroll: m.helpStart()}
 		return m, nil
-	case "i":
+	case ",":
 		return m.enterInfo(), nil
 	case "h", "left":
 		m.ActivePanel = PanelLeft
@@ -100,11 +57,6 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "[":
 		m.LeftExpanded = !m.LeftExpanded
 		return m, nil
-	case "t":
-		if item := m.selectedItem(); item != nil && item.Type == ItemEndpoint {
-			return m.enterTryIt(), nil
-		}
-		return m, nil
 	case "m":
 		return m.enterManualNew(), nil
 	case "P":
@@ -113,8 +65,6 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.enterCollectionPrompt(promptImport, "", ""), nil
 	case "H":
 		return m.enterHistory(), nil
-	case "f":
-		return m.enterSearch(), nil
 	case "S":
 		spec, _ := m.specOf(m.currentCollectionID())
 		if spec.Spec.Components == nil || len(spec.Spec.Components.Schemas) == 0 {
@@ -124,48 +74,83 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ShowSchemas = true
 		m.Schemas = newSchemaBrowserState(spec.Spec.Components)
 		return m, nil
-	case "esc":
-		if m.ActivePanel == PanelLeft && m.Search.Query != "" {
-			return m.clearSearch(), nil
-		}
 	}
 
+	if item := m.selectedItem(); item != nil {
+		if next, cmd, handled := m.handleItemKey(key, *item); handled {
+			return next, cmd
+		}
+	}
 	if m.ActivePanel == PanelLeft {
 		return m.handleLeftPanelKey(key)
 	}
+	return m.handleRightPanelKey(key)
+}
 
+// handleItemKey handles what can be done with the selected item in both
+// panels: the left one lists it, the right one shows it.
+func (m Model) handleItemKey(key string, item FlatListItem) (next Model, cmd tea.Cmd, handled bool) {
+	switch {
+	case item.Type == ItemEndpoint && item.Endpoint.Webhook && (key == "e" || key == "t"):
+		m.Notice = "Webhooks are sent by the API, there is nothing to call"
+	case key == "t" && item.Type == ItemEndpoint:
+		m = m.enterTryIt()
+	case key == "e" && item.Type == ItemEndpoint:
+		m.ActivePanel = PanelRight // for the response
+		m, cmd = m.quickExecute(item.Endpoint)
+	case key == "e" && item.Type == ItemSavedRequest:
+		m.ActivePanel = PanelRight
+		m, cmd = m.savedRequestExecute(item.SavedRequest)
+	case (key == "i" || key == "a") && item.Type == ItemSavedRequest:
+		m = m.enterManualEdit(item.SavedRequest)
+	case key == "A" && item.Type == ItemCollection:
+		m = m.enterCollectionAuth(item.Collection)
+	case key == "V" && item.Type == ItemCollection:
+		cmd = editVariablesCmd(item.Collection)
+	default:
+		return m, nil, false
+	}
+	return m, cmd, true
+}
+
+// handleRightPanelKey handles the keys of the shown endpoint or request and
+// of its response.
+func (m Model) handleRightPanelKey(key string) (tea.Model, tea.Cmd) {
 	next, cmd, handled := m.handleViewerKey(key)
 	if handled {
 		return next, cmd
 	}
 	m = next
 
-	return m.handleRightPanelKey(key)
-}
-
-// handleRightPanelKey handles plain scroll/tab-cycle keys once nothing
-// above (item actions, response-viewer keys) has already claimed the
-// keystroke.
-func (m Model) handleRightPanelKey(key string) (tea.Model, tea.Cmd) {
+	item := m.selectedItem()
+	isEndpoint := item != nil && item.Type == ItemEndpoint
 	switch key {
 	case "j", "down":
 		m.RightScroll++
 		m.RightScroll = m.clampRightScroll()
-		return m, nil
 	case "k", "up":
 		m.RightScroll = max(0, m.RightScroll-1)
-		return m, nil
 	case "g":
 		m.RightScroll = 0
-		return m, nil
+	case "G":
+		m.RightScroll = math.MaxInt
+		m.RightScroll = m.clampRightScroll()
 	case "/":
-		if item := m.selectedItem(); item != nil && item.Type == ItemEndpoint {
-			codes := sortedResponseCodes(item.Endpoint)
-			if len(codes) > 0 {
+		m.Notice = "There is no response to search (h, then /: find endpoints)"
+	case "tab":
+		if isEndpoint {
+			if codes := sortedResponseCodes(item.Endpoint); len(codes) > 0 {
 				m.ResponseTab = (m.ResponseTab + 1) % len(codes)
 			}
 		}
-		return m, nil
+	case "T":
+		if isEndpoint {
+			m = m.cycleAccept(item.Endpoint)
+		}
+	case "<", ">":
+		if isEndpoint || item != nil && item.Type == ItemSavedRequest {
+			return m, m.editScriptCmd(key)
+		}
 	}
 	return m, nil
 }
@@ -185,7 +170,7 @@ func (m Model) renderTagLines(group listGroup, width int) []string {
 	tagName := group.Tag
 	desc := " — Enter: expand/collapse"
 	if m.canRename(FlatListItem{Type: ItemTag, CollectionID: group.CollectionID, TagName: tagName}) {
-		desc += "  R: rename  D: delete"
+		desc += "  R: rename  x: delete"
 	}
 	lines := []string{boldStyle.Render(tagName), dimStyle.Render(desc), ""}
 	spec, _ := m.specOf(group.CollectionID)
@@ -305,7 +290,7 @@ func (m Model) renderOperationMeta(ep *openapi.ParsedEndpoint) []string {
 	}
 	add("operationId", op.OperationID)
 	add("auth", m.describeSecurity(ep))
-	if len(op.Servers) > 0 {
+	if _, owner := m.specOf(ep.CollectionID); hasOwnServer(ep, owner) {
 		add("server", runner.ResolveBaseURL(op.Servers, 0, m.variables(ep.CollectionID)))
 	}
 	if op.ExternalDocs != nil {
@@ -323,14 +308,22 @@ func (m Model) renderOperationMeta(ep *openapi.ParsedEndpoint) []string {
 // describeSecurity names the schemes an operation accepts ("a + b" for both
 // together, "or" between alternatives) and whether a credential is set.
 func (m Model) describeSecurity(ep *openapi.ParsedEndpoint) string {
-	requirements := ep.Operation.Security
 	if c := m.collection(ep.CollectionID); c != nil && c.Auth != nil && !isPublic(ep.Operation) {
-		return m.describeAuth(storage.ManualRequestState{CollectionID: c.ID})
+		out := m.describeAuth(storage.ManualRequestState{CollectionID: c.ID})
+		if asked := m.describeRequirements(ep); asked != "" {
+			out += yellowStyle.Render("  instead of ") + asked
+		}
+		return out
 	}
-	if requirements == nil {
-		spec, _ := m.specOf(ep.CollectionID)
-		requirements = spec.Spec.Security
-	}
+	return m.describeRequirements(ep)
+}
+
+// describeRequirements is describeSecurity for what the spec says.
+func (m Model) describeRequirements(ep *openapi.ParsedEndpoint) string {
+	requirements := ep.Operation.Security
+	spec, _ := m.specOf(ep.CollectionID)
+	stated := requirements != nil || spec.Spec.Security != nil
+	requirements = spec.Spec.EffectiveSecurity(requirements)
 	var alternatives []string
 	for _, r := range requirements {
 		if len(r) == 0 {
@@ -343,14 +336,18 @@ func (m Model) describeSecurity(ep *openapi.ParsedEndpoint) string {
 		}
 		alternatives = append(alternatives, strings.Join(schemes, " + "))
 	}
-	return strings.Join(alternatives, " or ")
+	out := strings.Join(alternatives, " or ")
+	if !stated && out != "" {
+		out += dimStyle.Render("  the spec doesn't say if it is needed")
+	}
+	return out
 }
 
 // renderSavedRequestLines is browse mode's View for a saved request: what
 // will be sent, followed by the last response.
 func (m Model) renderSavedRequestLines(sr *storage.SavedRequest, width int) []string {
 	banner := dimStyle.Render("[ ") + greenBoldStyle.Render("Execute (e)") + dimStyle.Render(" ][ ") +
-		cyanStyle.Render("Edit (E)") + dimStyle.Render(" ][ Delete (D) ]")
+		cyanStyle.Render("Edit (i)") + dimStyle.Render(" ]")
 	lines := []string{
 		MethodBadge(sr.Method) + " " + boldStyle.Render(sr.Path),
 		dimStyle.Render(strings.Repeat("─", width)),

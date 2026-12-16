@@ -50,7 +50,7 @@ func collectionModel(t *testing.T) (Model, *string) {
 		if item.Type != ItemCollection || item.Collection.Name != name {
 			t.Fatalf("%s is not selected: %+v", name, item)
 		}
-		m = step(m, "a", "right", "right", "tab")
+		m = step(m, "A", "right", "right", "tab")
 		m = step(typeText(m, name+"-token"), "enter")
 	}
 	return m, sent
@@ -61,7 +61,7 @@ func collectionModel(t *testing.T) (Model, *string) {
 func selectRow(t *testing.T, m Model, name string) Model {
 	t.Helper()
 	m.ActivePanel = PanelLeft
-	m = step(m, "x")
+	m = step(m, "+")
 	for i, item := range m.FlatList {
 		endpoint := ""
 		if item.Endpoint != nil && item.CollectionID != "" {
@@ -88,7 +88,7 @@ func TestCollectionsHaveTheirOwnAuth(t *testing.T) {
 	}
 
 	// Change one, the other keeps its own.
-	m = step(selectRow(t, m, "Shop"), "a")
+	m = step(selectRow(t, m, "Shop"), "A")
 	if !strings.Contains(screen(m), "AUTH OF Shop") {
 		t.Fatalf("no form:\n%s", screen(m))
 	}
@@ -138,7 +138,7 @@ func TestSaveIntoCollection(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// Move it out of its folder into the other collection.
-	m = step(selectRow(t, m, "fresh"), "E", "s", "tab", "left", "tab", "enter")
+	m = step(selectRow(t, m, "fresh"), "i", "s", "tab", "left", "tab", "enter")
 	saved = m.Store.LoadSavedRequests().Requests
 	if got := saved[len(saved)-1]; got.CollectionID != m.Collections[1].ID || got.Tag != "" {
 		t.Errorf("%+v", got)
@@ -151,22 +151,22 @@ func TestCollectionRenameDeleteAndNew(t *testing.T) {
 	if m.Quitting || m.Collections[2].Name != "Payment q" {
 		t.Fatalf("%+v", m.Collections)
 	}
-	m = step(selectRow(t, m, "Payment q"), "D")
+	m = step(selectRow(t, m, "Payment q"), "x")
 	if !strings.Contains(screen(m), "and 0 saved requests?") {
 		t.Errorf("no question:\n%s", screen(m))
 	}
 	if m = step(m, "n"); len(m.Collections) != 3 {
 		t.Fatal("deleted without consent")
 	}
-	if m = step(m, "D", "y"); len(m.Collections) != 2 || len(m.Specs) != 2 {
+	if m = step(m, "x", "y"); len(m.Collections) != 2 || len(m.Specs) != 2 {
 		t.Errorf("%+v", m.Collections)
 	}
-	m = step(typeText(step(m, "N"), "Mine"), "enter")
+	m = step(typeText(step(m, "o"), "Mine"), "enter")
 	if item := m.selectedItem(); item.Type != ItemCollection || item.Collection.Name != "Mine" {
 		t.Errorf("selected %+v", item)
 	}
 	// Found by a collection's name too.
-	if m = typeText(step(m, "f"), "shop"); m.selectedItem().Endpoint == nil || len(m.FlatList) != 5 {
+	if m = typeText(step(m, "/"), "shop"); m.selectedItem().Endpoint == nil || len(m.FlatList) != 5 {
 		t.Errorf("%d rows, selected %+v", len(m.FlatList), m.selectedItem())
 	}
 }
@@ -245,7 +245,7 @@ func TestCollectionOverridesAreSeparate(t *testing.T) {
 
 func TestCollectionServerSchemasAndUpdate(t *testing.T) {
 	m, sent := collectionModel(t)
-	m = step(selectRow(t, m, "Shop"), "s")
+	m = step(selectRow(t, m, "Shop"), ",", "j", "enter", "esc")
 	if m = press(selectRow(t, m, "Shop /list"), runeKey('e')); *sent != "/Shop/second/list Bearer Shop-token" {
 		t.Errorf("sent %q", *sent)
 	}
@@ -304,7 +304,7 @@ func TestInfoPopupListsAllSpecs(t *testing.T) {
 	}
 
 	// The first spec's credential stands in on its own server only.
-	m = step(m, "g", "i", "tab")
+	m = step(m, "g", ",", "tab")
 	m = step(typeText(step(m, "enter"), "hub-key"), "enter")
 	out := screen(m)
 	for _, want := range []string{"[IO]  Hub, ", "same as Hub", "not set; the one of Hub is not sent to far.example.com", srv.URL + "/Deals/second"} {
@@ -318,12 +318,12 @@ func TestInfoPopupListsAllSpecs(t *testing.T) {
 	}
 
 	// The popup opens at the selected spec.
-	m = step(m, "i", "tab", "enter")
+	m = step(m, ",", "tab", "enter")
 	m = step(typeText(m, "deals-key"), "enter", "esc")
 	if m = press(selectRow(t, m, "Deals /list"), runeKey('e')); sent != "/Deals/list deals-key" {
 		t.Errorf("sent %q", sent)
 	}
-	m = step(m, "i", "j", "enter")
+	m = step(m, ",", "j", "enter")
 	if m = press(selectRow(t, m, "Deals /list"), runeKey('e')); sent != "/Deals/second/list deals-key" || m.collection("").Server != 0 {
 		t.Errorf("sent %q", sent)
 	}
@@ -335,7 +335,7 @@ func TestInfoPopupListsAllSpecs(t *testing.T) {
 	if m.Notice != "Token stored for key of Deals" || store.LoadAuth().Credentials["key"] != "hub-key" {
 		t.Errorf("%q %+v", m.Notice, store.LoadAuth())
 	}
-	m = step(selectRow(t, m, "Deals"), "D", "y")
+	m = step(selectRow(t, m, "Deals"), "x", "y")
 	if credentials := store.LoadAuth().Credentials; len(credentials) != 1 {
 		t.Errorf("credentials of a deleted collection: %v", credentials)
 	}
@@ -373,7 +373,7 @@ func TestFirstSpecIsACollection(t *testing.T) {
 		t.Error("not collapsed")
 	}
 
-	m = step(typeText(step(m, "f"), "login"), "enter")
+	m = step(typeText(step(m, "/"), "login"), "enter")
 	if m.selectedItem().Endpoint == nil || len(m.FlatList) != 3 {
 		t.Errorf("search: %+v", m.FlatList)
 	}
@@ -385,7 +385,7 @@ func TestFirstSpecIsACollection(t *testing.T) {
 		_ = screen(step(m, keys...))
 	}
 	m = step(typeText(step(m, "R"), "!"), "enter")
-	m = step(typeText(step(m, "a", "right", "right", "tab"), "tok"), "enter")
+	m = step(typeText(step(m, "A", "right", "right", "tab"), "tok"), "enter")
 	m.Store.SaveEndpointOverride("get", "/login", storage.EndpointOverride{Body: "x"})
 	m.Store.SetCredential("key", "secret")
 	m = New(m.Spec, "Proj").WithServices(nil, m.Store)
@@ -393,7 +393,7 @@ func TestFirstSpecIsACollection(t *testing.T) {
 	if c := m.Collections[0]; c.Name != "T!" || c.Auth == nil || c.Auth.Value != "tok" {
 		t.Errorf("%+v", c)
 	}
-	if m = step(m, "D", "y"); len(m.Collections) != 1 || len(m.FlatList) != 1 || m.FlatList[0].Collection.Name != "Other" {
+	if m = step(m, "x", "y"); len(m.Collections) != 1 || len(m.FlatList) != 1 || m.FlatList[0].Collection.Name != "Other" {
 		t.Fatalf("not deleted: %q %+v", m.Notice, m.FlatList)
 	}
 	if len(m.Store.LoadOverrides().Endpoints) != 0 || len(m.Store.LoadAuth().Credentials) != 0 {

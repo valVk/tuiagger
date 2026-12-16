@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -16,150 +17,143 @@ type helpSection struct {
 
 // helpSections is the authoritative shortcut inventory for the whole app.
 var helpSections = []helpSection{
-	{"GLOBAL", []helpEntry{
+	{"EVERYWHERE", []helpEntry{
+		{"j / k", "Move down / up"},
+		{"g / G", "First / last, top / bottom"},
+		{"i / a", "Edit, cursor at the start / end"},
+		{"Esc", "Stop typing and keep the text, go back"},
+		{"o", "Add an item to the list"},
+		{"x", "Delete"},
+		{"Space", "Enable / disable"},
+		{"c", "Change the type"},
+		{"/", "Find (then n / N)"},
+		{"Tab", "Next section or field"},
+		{"Enter", "Open, select, confirm"},
+		{"e", "Execute"},
 		{"q", "Quit"},
-		{"Ctrl+R", "Reload / update spec"},
-		{"i", "Info panel (servers / auth / settings)"},
+	}},
+	{"BROWSING  (both panels)", []helpEntry{
+		{"h / l", "Focus left / right panel (also ← / →)"},
+		{",", "Info panel (servers, auth, environments)"},
+		{"t", "Try out the endpoint"},
+		{"e", "Execute, with saved parameters"},
+		{"i / a", "Edit the saved request"},
+		{"m", "New manual request"},
+		{"P", "New request from a curl command"},
+		{"I", "Add OpenAPI specs (paths or URLs)"},
 		{"S", "Browse schemas"},
 		{"H", "History of executed requests"},
+		{"Ctrl+r", "Reload / update the spec"},
 		{"Esc", "Cancel a running request"},
 		{"[", "Toggle left panel width"},
 		{"?", "Toggle this help"},
 	}},
-	{"NAVIGATION", []helpEntry{
-		{"h / ←", "Focus left panel"},
-		{"l / →", "Focus right panel"},
-	}},
-	{"LEFT PANEL", []helpEntry{
-		{"j / k", "Move up / down"},
+	{helpLeft, []helpEntry{
 		{"Enter", "Expand / collapse"},
-		{"g / G", "First / last item"},
-		{"c / x", "Collapse / expand all tags"},
-		{"f", "Find endpoints (Enter: keep, Esc: clear)"},
-		{"R", "Rename custom tag"},
-		{"D", "Delete custom tag (asks first)"},
+		{"- / +", "Collapse / expand all"},
+		{"/", "Find endpoints (Enter: keep, Esc: clear)"},
+		{"o", "New empty collection"},
+		{"x", "Delete (asks first)"},
+		{"R", "Rename"},
+		{"A", "Collection: edit its auth"},
+		{"V", "Collection: variables in $EDITOR"},
 	}},
-	{"COLLECTIONS  (left panel)", []helpEntry{
-		{"I", "Add OpenAPI specs (paths or URLs)"},
-		{"N", "New empty collection"},
-		{"a", "Edit the collection's auth"},
-		{"s", "Next server of its spec"},
-		{"V", "Edit its variables in $EDITOR"},
-		{"Ctrl+R", "Update its spec"},
-		{"R", "Rename the collection or folder"},
-		{"D", "Delete it with its requests (asks first)"},
-		{"m", "New request in it"},
-	}},
-	{"RIGHT PANEL (browse)", []helpEntry{
-		{"j / k", "Scroll up / down"},
-		{"g", "Scroll to top"},
-		{"t", "Enter try-it-out mode"},
-		{"e", "Quick execute (uses saved params)"},
-		{"m", "New manual request"},
-		{"P", "New request from a curl command"},
-		{"E", "Edit saved request"},
-		{"D", "Delete saved request (asks first)"},
-		{"\\", "Toggle request / response tab"},
-		{"/", "Cycle response status tabs"},
-		{"A", "Cycle the Accept content type"},
+	{helpRight, []helpEntry{
+		{"j / k", "Scroll"},
+		{"Tab", "Next response status"},
+		{"T", "Next Accept content type"},
 		{"< / >", "Edit pre-request / post-response script"},
+		{"A / V", "Collection: auth / variables"},
 	}},
-	{"TRY IT OUT / MANUAL", []helpEntry{
-		{"e", "Execute request (then j / k: back to the form)"},
-		{"g", "Back to the top"},
-		{"p", "Edit path"},
-		{"m", "Cycle HTTP method"},
-		{"s", "Save request (manual mode)"},
-		{"D", "Delete saved request (asks first)"},
-		{"r", "Reset overrides (tryit only)"},
-		{"A", "Cycle Accept type (tryit only)"},
-		{"< / >", "Edit pre-request / post-response script"},
-		{"Esc", "Exit (NORMAL mode only)"},
-	}},
-	{"PARAMETERS / HEADERS", []helpEntry{
-		{"j / k", "Navigate rows"},
-		{"i", "Edit value"},
-		{"← / →", "Cycle enum values"},
-		{"d", "Enable / disable"},
-		{"x", "Delete custom param / header"},
-		{"c", "Cycle param type (query / path)"},
-		{"Tab", "Move to next section"},
-	}},
-	{"BODY", []helpEntry{
-		{"j", "Focus body"},
-		{"i", "Edit body (scaffolds JSON if empty)"},
-		{"Ctrl+e", "Edit body in $EDITOR"},
-		{"c", "Cycle content type"},
-		{"x", "Cycle documented examples"},
-		{"@path", "Attach a file (multipart / binary)"},
-		{"Esc", "Finish editing / leave"},
-	}},
-	{"RESPONSE BODY", []helpEntry{
-		{"J / K", "Scroll down / up"},
-		{"j / k", "Also work as J/K while selecting"},
-		{"g / G", "Jump to top / bottom"},
-		{"v", "Toggle visual selection"},
-		{"y", "Yank selection (or full body)"},
-		{"F", "Find text, or .path to filter JSON"},
+	{"RESPONSE  (right panel and forms)", []helpEntry{
+		{"J / K", "Move down / up"},
+		{"g / G", "Top / bottom"},
+		{"v", "Select lines (then also j / k)"},
+		{"y", "Copy the selection, or the whole body"},
+		{"Y", "Copy the curl command"},
+		{"$", "Curl for sh / PowerShell / cmd"},
+		{"/", "Find text, or .path to filter JSON"},
 		{"n / N", "Next / previous match"},
 		{"=", "Store the value in a variable"},
-		{"C", "Yank the curl command"},
-		{"$", "Curl for sh / PowerShell / cmd"},
 		{"w", "Save the body to a file"},
-		{"Esc", "Cancel selection / find"},
+		{"\\", "Switch between request and response"},
+		{"Esc", "Stop selecting, then clear the filter"},
 	}},
-	{"INFO PANEL  (i)", []helpEntry{
-		{"Tab", "Switch section"},
-		{"j / k", "Navigate items"},
-		{"Enter", "Select / edit / activate"},
-		{"o", "Get an OAuth token (on an OAuth scheme)"},
-		{"Esc", "Close panel"},
+	{"TRY IT OUT / MANUAL REQUEST", []helpEntry{
+		{"e", "Execute (then j / k: back to the form)"},
+		{"p", "Edit the path"},
+		{"m", "Next HTTP method"},
+		{"s", "Save (manual request)"},
+		{"A", "Auth (manual request)"},
+		{"P", "Paste a curl command (manual request)"},
+		{"r", "Reset (try it out, asks first)"},
+		{"T", "Next Accept content type (try it out)"},
+		{"< / >", "Edit pre-request / post-response script"},
+		{"g", "Back to the top"},
+		{"Esc", "Leave (an unsaved draft is lost)"},
 	}},
-	{"ENVIRONMENTS  (in Info Panel)", []helpEntry{
-		{"n", "New environment"},
-		{"e", "Edit variables"},
-		{"x", "Delete environment (asks first)"},
-		{"i", "Add / edit variable"},
-		{"Esc", "Back to env list"},
+	{"PARAMETERS / HEADERS", []helpEntry{
+		{"i / a", "Edit (Tab: name / value)"},
+		{"← / →", "Cycle enum values while editing"},
+		{"o", "Add a row"},
+		{"Space", "Enable / disable"},
+		{"x", "Delete an added row"},
+		{"c", "Parameter in query / path"},
 	}},
-	{"MANUAL REQUEST  (m)", []helpEntry{
-		{"p", "Edit path"},
-		{"a", "Edit this request's auth"},
-		{"P", "Paste a curl command"},
-		{"m", "Cycle HTTP method"},
-		{"e", "Execute request"},
-		{"s", "Save request (name/tag dialog)"},
-		{"D", "Delete the saved request (asks first)"},
-		{"Esc", "Close (discards unsaved draft)"},
+	{"BODY", []helpEntry{
+		{"i / a", "Edit"},
+		{"E", "Edit in $EDITOR"},
+		{"c", "Next content type"},
+		{"n", "Next documented example"},
+		{"@path", "Attach a file (multipart / binary)"},
+		{"Esc", "Back to the parameters"},
 	}},
-	{"SAVE DIALOG  (s)", []helpEntry{
-		{"Tab", "Next field"},
-		{"← / →", "Choose collection / tag, → at the end: new"},
-		{"Enter", "Next field, then save"},
-		{"Esc", "Cancel"},
+	{"INFO PANEL  (,)", []helpEntry{
+		{"j / k", "Move, also between the sections"},
+		{"Tab", "Jump to the next section"},
+		{"Enter", "Select a server, activate an environment"},
+		{"i / a", "Edit a credential, variables, a setting"},
+		{"t", "Get an OAuth token (Auth)"},
+		{"o", "New server / environment / variable"},
+		{"x", "Delete / clear (asks first)"},
+		{", / Esc", "Close"},
 	}},
-	{"AUTH FORMS  (a / o)", []helpEntry{
-		{"Tab", "Next field (Shift+Tab: previous)"},
-		{"← / →", "Choose type / where the key is sent"},
+	{"DIALOGS  (save, auth, token, names)", []helpEntry{
+		{"Tab", "Next field (forms: Shift+Tab back)"},
+		{"← / →", "Choose; after the last tag: a new one"},
 		{"Ctrl+n", "Next OAuth flow"},
-		{"Enter", "Save / request the token"},
+		{"Enter", "Next field, or save"},
 		{"Esc", "Cancel"},
 	}},
-	{"HISTORY  (H)", []helpEntry{
-		{"j / k", "Navigate requests"},
-		{"g / G", "First / last"},
-		{"Enter", "Open in the request builder"},
-		{"x", "Remove from the history"},
-		{"H / Esc", "Close"},
-	}},
-	{"SCHEMAS  (S)", []helpEntry{
-		{"j / k", "Navigate schemas"},
-		{"g / G", "First / last"},
-		{"J / K", "Scroll the definition"},
-		{"f", "Filter by name"},
-		{"S / Esc", "Close"},
+	{"HISTORY  (H)  /  SCHEMAS  (S)", []helpEntry{
+		{"Enter", "History: open in the request builder"},
+		{"x", "History: delete (asks first)"},
+		{"J / K", "Schemas: scroll the definition"},
+		{"/", "Schemas: filter by name"},
+		{"H / S / Esc", "Close"},
 	}},
 }
+
+// Sections the help opens at.
+const (
+	helpLeft  = "LEFT PANEL"
+	helpRight = "RIGHT PANEL"
+)
+
+// helpStart is the scroll position that shows the focused panel's keys.
+func (m Model) helpStart() int {
+	title := helpLeft
+	if m.ActivePanel == PanelRight {
+		title = helpRight
+	}
+	isTitle := func(l helpLine) bool { return l.isHeader && l.title == title }
+	left, right := helpColumns(m.Width)
+	start := max(slices.IndexFunc(left, isTitle), slices.IndexFunc(right, isTitle), 0)
+	return min(start, helpMaxScroll(m.Width, m.helpHeight()))
+}
+
+// helpHeight is how many lines the help shows, the way View computes it.
+func (m Model) helpHeight() int { return max(max(m.Height-8, 10)-1, 1) }
 
 type helpLine struct {
 	isHeader bool
@@ -226,9 +220,8 @@ func (h helpPopupState) Update(key string, maxScroll int) (next helpPopupState, 
 }
 
 func (m Model) handleHelpKey(key string) (tea.Model, tea.Cmd) {
-	viewHeight := max(max(m.Height-8, 10)-1, 1) // matches View's viewHeight below
 	var closePopup bool
-	m.Help, closePopup = m.Help.Update(key, helpMaxScroll(m.Width, viewHeight))
+	m.Help, closePopup = m.Help.Update(key, helpMaxScroll(m.Width, m.helpHeight()))
 	if closePopup {
 		m.ShowHelp = false
 	}

@@ -106,17 +106,14 @@ func TestBodyEditEscStopsEditingWithoutExitingTryIt(t *testing.T) {
 	}
 }
 
-func TestBodyFocusEscExitsTryItEntirely(t *testing.T) {
-	// A real TS quirk (see handleBodyFocusedKey's doc comment): Esc while
-	// body-focused but not editing exits the whole try-it-out session, not
-	// just the body focus.
+func TestBodyFocusEscGoesBackToParams(t *testing.T) {
 	m := endpointWithBodyModel(t)
-	m = m.WithServices(nil, newTestStore(t))
-	m = step(m, "t")
-	m = focusBody(m)
-	m = step(m, "esc")
-	if m.Mode != ModeBrowse {
-		t.Errorf("expected Esc from body-focused (not editing) to exit try-it-out, got mode %v", m.Mode)
+	m = focusBody(step(m.WithServices(nil, newTestStore(t)), "t"))
+	if m = step(m, "esc"); m.Mode != ModeTryIt || m.TryIt.BodyFocused {
+		t.Errorf("mode %v, body focused %v", m.Mode, m.TryIt.BodyFocused)
+	}
+	if m = step(m, "esc"); m.Mode != ModeBrowse {
+		t.Errorf("the second Esc should leave, mode %v", m.Mode)
 	}
 }
 
@@ -142,11 +139,11 @@ func TestExitTryItPersistsBodyWithoutExecuting(t *testing.T) {
 	m = focusBody(m)
 	m = step(m, "i")
 	m = typeText(m, "X")
-	m = step(m, "esc") // stop editing (still focused on body)
-	m = step(m, "esc") // now exits try-it-out entirely (see quirk test above)
+	m = step(m, "esc")        // stop editing (still focused on body)
+	m = step(m, "esc", "esc") // back to the parameters, then out
 
 	if m.Mode != ModeBrowse {
-		t.Fatalf("expected browse mode after second Esc")
+		t.Fatalf("expected browse mode after the last Esc")
 	}
 	override := m.Store.GetEndpointOverride(string(ep.Method), ep.Path)
 	if override == nil || !strings.Contains(override.Body, "X") {

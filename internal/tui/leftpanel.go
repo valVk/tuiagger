@@ -63,17 +63,33 @@ func (m Model) handleLeftPanelKey(key string) (tea.Model, tea.Cmd) {
 			m.toggleTag(item.group())
 		}
 		return m, nil
-	case "N":
+	case "o":
 		return m.enterCollectionPrompt(promptNewCollection, "", ""), nil
-	case "c":
+	case "-":
 		m.ExpandedTags = make(map[listGroup]bool)
 		m = m.rebuildFlatList()
 		m.LeftIndex = 0
 		return m, nil
-	case "x":
+	case "+":
 		m.ExpandedTags = m.listContent().allExpanded()
 		m = m.rebuildFlatList()
 		return m, nil
+	case "/":
+		return m.enterSearch(), nil
+	case "esc":
+		if m.Search.Query != "" {
+			return m.clearSearch(), nil
+		}
+	case "x":
+		return m.confirmDelete(m.selectedItem()), nil
+	case "R":
+		switch item := m.selectedItem(); {
+		case item == nil || !m.canRename(*item):
+		case item.Type == ItemCollection:
+			return m.enterCollectionPrompt(promptRenameCollection, item.CollectionID, item.Collection.Name), nil
+		default:
+			return m.enterRenameTag(item.group()), nil
+		}
 	}
 	return m, nil
 }
@@ -118,21 +134,23 @@ func (m Model) renderLeftPanel(height, width int) string {
 	boxInner := max(width-2, 1)
 	inner := max(width-4, 1)
 
-	suffix := ""
-	if active {
-		suffix = dimStyle.Render("(i)")
+	// The title gives way to the hint, as the header shows it as well.
+	hint, titleWidth := "Info panel (,)", inner-len("Info panel (,)")-1
+	if titleWidth < 9 {
+		hint, titleWidth = "(,)", max(inner-4, 1)
 	}
+	suffix := dimStyle.Render(hint)
 	titleText := boldStyle.Render("ENDPOINTS")
 	if m.grouped() {
 		if m.CollectionName != "" {
-			titleText = boldStyle.Render(truncate(m.CollectionName, inner))
+			titleText = boldStyle.Render(truncate(m.CollectionName, titleWidth))
 		}
 	} else if m.Spec != nil {
-		titleText = boldStyle.Render(truncate(m.Spec.Spec.Info.Title, inner))
+		titleText = boldStyle.Render(truncate(m.Spec.Spec.Info.Title, titleWidth))
 	}
 	switch {
 	case m.Search.Typing:
-		titleText, suffix = m.Search.Input.View(), ""
+		titleText, suffix = inputView(m.Search.Input, inner), ""
 	case m.Search.Query != "":
 		titleText, suffix = truncate(cyanStyle.Render("/ "+m.Search.Query), max(inner-10, 4)), dimStyle.Render("Esc:clear")
 	}

@@ -26,7 +26,7 @@ A terminal-based UI for viewing and interacting with OpenAPI/Swagger documentati
 - **History** — the last 100 requests, reopenable in the builder
 - **Connection settings** — timeout, proxy, custom CA, client certificate, redirects
 - **Spec problems** — duplicate operation ids, undeclared path parameters and similar mistakes are listed
-- **Server switching** — select from servers defined in the spec
+- **Server switching** — select from servers defined in the spec, or add your own (`,` then `o`)
 - **Visual response selection** — enter visual mode to select and yank response body lines
 - **Curl generation** — every executed request shows its equivalent curl command in its own colored section, with a dedicated shortcut to yank it to the clipboard
 
@@ -116,18 +116,17 @@ tuiagger import Shop ./shop.yaml ./payments.yaml
 tuiagger import Shop https://example.com/mail.json  # add one later
 ```
 
-Every spec is a collection with its own endpoints, auth, variables, server and saved requests. Inside the app, `I` asks for files or URLs at any time, and `N` creates an empty collection. A project with a single spec lists its tags directly. Keys on a collection:
+Every spec is a collection with its own endpoints, auth, variables, server and saved requests. Inside the app, `I` asks for files or URLs at any time, and `o` creates an empty collection. A project with a single spec lists its tags directly. Keys on a collection:
 
 | Key | Action |
 |-----|--------|
-| `a` | Edit the collection's auth |
+| `A` | Edit the collection's auth |
 | `V` | Edit its variables in `$EDITOR` |
-| `s` | Next server of its spec |
 | `Ctrl+R` | Update its spec from where it was imported |
-| `R` / `D` | Rename / delete the collection |
+| `R` / `x` | Rename / delete the collection |
 | `m` | New request in it |
 
-A request uses its own auth, else its collection's (`a`), else what its spec asks for. The info panel (`i`) lists the servers and auth schemes of every spec, each with a credential of its own. If a collection has none for a scheme, the first collection's credential for the same scheme is used, but only on that one's server. A collection's variables win over those of the active environment, see [VARIABLES.md](VARIABLES.md).
+A request uses its own auth, else its collection's (`A`), else what its spec asks for. The info panel (`,`) lists the servers and auth schemes of every spec, each with a credential of its own. If a collection has none for a scheme, the first collection's credential for the same scheme is used, but only on that one's server. A collection's variables win over those of the active environment, see [VARIABLES.md](VARIABLES.md).
 
 Importing the same file or URL again updates the spec and keeps everything else.
 
@@ -164,137 +163,27 @@ In a `multipart/form-data` body, write `field=@path/to/file`; for binary bodies,
 
 ## Keyboard Shortcuts
 
-Press `?` inside tuiagger to open the full interactive cheatsheet — it always reflects exactly what's implemented, so treat it as the definitive reference over this table if the two ever disagree. [KEYBINDINGS.md](KEYBINDINGS.md) lists every key, including those of dialogs and overlays.
-
-### Global
+As in nvim, letters are commands until you press `i` or `a` to type; `Esc` ends typing and keeps the text. A key acts on the focused panel and means the same everywhere:
 
 | Key | Action |
 |-----|--------|
-| `q` | Quit |
-| `Ctrl+R` | Reload spec; imported collections are updated from their source |
-| `i` | Open info panel (servers / auth / environments / settings / spec problems) |
-| `H` | History of executed requests |
-| `Esc` | Cancel a running request |
-| `S` | Browse component schemas |
-| `[` | Toggle left panel width |
-| `?` | Toggle help cheatsheet |
+| `j` / `k`, `g` / `G` | Move, first / last |
+| `h` / `l` | Focus the left / right panel |
+| `i` / `a` | Edit, with the cursor at the start / end |
+| `o` | Add a parameter, header, variable, environment or collection |
+| `x` | Delete |
+| `Space` | Enable / disable |
+| `c` | Change the type |
+| `/`, `n` / `N` | Find in the focused panel |
+| `Tab` | Next section or field |
+| `Enter` | Open, select, confirm |
+| `t` / `e` | Try out / execute |
+| `m` | New manual request |
+| `A` | Auth of a collection or request |
+| `,` | Info panel (servers, auth, environments, settings) |
+| `?` / `q` | Help / quit |
 
-### Navigation
-
-| Key | Action |
-|-----|--------|
-| `h` / `←` | Focus left panel |
-| `l` / `→` | Focus right panel |
-
-### Left Panel
-
-| Key | Action |
-|-----|--------|
-| `j` / `k` | Move down / up |
-| `Enter` | Expand / collapse tag |
-| `g` / `G` | First / last item |
-| `c` / `x` | Collapse / expand all tags |
-| `f` | Find endpoints (`Enter` keeps the filter, `Esc` clears it) |
-| `N` | New empty collection |
-| `R` | Rename tag (custom tags only) |
-| `D` | Delete tag, with confirm if non-empty (custom tags only) |
-
-### Right Panel (browse)
-
-| Key | Action |
-|-----|--------|
-| `j` / `k` | Scroll content |
-| `g` | Scroll to top |
-| `t` | Enter try-it-out mode |
-| `e` | Quick execute (reuses saved overrides) — works from either panel |
-| `m` | Open manual request builder |
-| `E` | Edit selected saved request |
-| `D` | Delete selected saved request (asks first) |
-| `P` | New request from the curl command in the clipboard |
-| `I` | Add OpenAPI specs as collections |
-| `\` | Toggle request / response tab |
-| `/` | Cycle response status tabs |
-| `A` | Cycle the response content type sent as `Accept` (also in try-it-out) |
-| `<` / `>` | Edit the pre-request / post-response script (also in try-it-out and the builder) |
-
-### Try It Out
-
-| Key | Action |
-|-----|--------|
-| `e` | Execute request |
-| `p` | Edit path override |
-| `m` | Cycle HTTP method |
-| `r` | Reset overrides |
-| `Esc` | Exit try-it-out |
-| `k` (at first PARAMETERS row) | Focus the HEADERS section |
-| `j` (past last param) | Focus the BODY section |
-| `i` (body focused) | Edit body (scaffolds realistic data if empty) |
-| `c` / `x` (body focused) | Cycle content type / documented examples |
-| `Ctrl+E` (body focused) | Edit body in `$EDITOR` |
-| `k` / `Esc` (body focused) | Back to parameters / exit try-it-out |
-
-### Parameters / Headers
-
-| Key | Action |
-|-----|--------|
-| `j` / `k` | Navigate rows |
-| `i` | Edit value |
-| `←` / `→` | Cycle enum values (PARAMETERS only) |
-| `d` | Toggle enable / disable |
-| `x` | Delete custom row |
-| `c` | Cycle param type — query / path (PARAMETERS only; HEADERS entries are always type "header") |
-
-### Response Body
-
-| Key | Action |
-|-----|--------|
-| `J` / `K` | Scroll down / up |
-| `j` / `k` | Also work as J/K while a visual selection is active |
-| `g` / `G` | Jump to top / bottom |
-| `v` | Toggle visual selection mode |
-| `y` | Yank selection (or full body) to clipboard |
-| `F` | Find text; a query starting with `.` or `$` is a JSON path that filters the body |
-| `n` / `N` | Next / previous match |
-| `=` | Store the value under the cursor in a variable |
-| `C` | Yank the generated curl command to clipboard |
-| `$` | Write the curl command for sh / PowerShell / cmd |
-| `w` | Save the raw body to a file |
-| `Esc` | Cancel visual mode |
-
-### Info Panel (`i`)
-
-| Key | Action |
-|-----|--------|
-| `Tab` | Switch section (Servers / Auth / Environments / Settings / Spec problems) |
-| `j` / `k` | Navigate items |
-| `Enter` | Select server / edit credential / activate environment |
-| `o` | Get an OAuth token (OAuth2 / OpenID Connect schemes) |
-| `Esc` | Close panel |
-
-### Environments
-
-| Key | Action |
-|-----|--------|
-| `n` | New environment |
-| `e` | Edit variables |
-| `x` | Delete environment (asks first) |
-| `i` | Add / edit variable |
-| `Esc` | Back to environment list |
-
-### Manual Request (`m`)
-
-| Key | Action |
-|-----|--------|
-| `p` | Edit path |
-| `m` | Cycle HTTP method |
-| `a` | Edit this request's auth |
-| `P` | Replace the draft with the curl command in the clipboard |
-| `e` | Execute request |
-| `s` | Save request (opens name/tag dialog) |
-| `D` | Delete request, asks first (only while editing a saved request via `E`) |
-| `Esc` | Close (discards an unsaved draft) |
-| `k` (at first PARAMETERS row) | Focus the HEADERS section |
-| `j` (past last param, write methods only) | Focus the BODY section |
+Press `?` inside tuiagger for the cheatsheet. [KEYBINDINGS.md](KEYBINDINGS.md) lists every key.
 
 ## Request Body Content Types
 

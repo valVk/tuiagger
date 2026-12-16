@@ -32,51 +32,18 @@ func TestRenderHelpLineShortKeyStillPadded(t *testing.T) {
 	}
 }
 
-// TestHelpSectionsMatchClaudeMdForManualRequest is a regression test for a
-// real drift caught during a Phase 7 cross-check: help.go's "MANUAL
-// REQUEST (m)" section still had the pre-Phase-4 keybindings
-// (no 'p'/'m') long after CLAUDE.md's own
-// "Manual Request (m):" table was updated to match what actually shipped.
-func TestHelpSectionsMatchClaudeMdForManualRequest(t *testing.T) {
-	var section *helpSection
-	for i := range helpSections {
-		if helpSections[i].title == "MANUAL REQUEST  (m)" {
-			section = &helpSections[i]
+// A key documented in the help means the same in the section for all panels.
+func TestHelpKeepsOneMeaningPerKey(t *testing.T) {
+	want := map[string]string{"x": "elet", "/": "ind", "R": "Rename"}
+	for _, section := range helpSections {
+		for _, e := range section.entries {
+			if part, ok := want[e.keys]; ok && !strings.Contains(e.desc, part) && !strings.Contains(e.desc, "filter") {
+				t.Errorf("%s: %s means %q", section.title, e.keys, e.desc)
+			}
+			if strings.ContainsAny(e.keys, "DdfFC") && len(e.keys) == 1 {
+				t.Errorf("%s: %s no longer exists", section.title, e.keys)
+			}
 		}
-	}
-	if section == nil {
-		t.Fatalf("expected a MANUAL REQUEST section")
-	}
-	keys := make(map[string]bool)
-	for _, e := range section.entries {
-		keys[e.keys] = true
-	}
-	for _, want := range []string{"p", "m", "a", "P", "e", "s", "D", "Esc"} {
-		if !keys[want] {
-			t.Errorf("expected MANUAL REQUEST section to document %q (matches CLAUDE.md's Manual Request table)", want)
-		}
-	}
-	if keys["Tab"] {
-		t.Errorf("Tab does nothing in the builder and must not be documented")
-	}
-}
-
-func TestHelpSectionsIncludeCustomTagRenameDelete(t *testing.T) {
-	var section *helpSection
-	for i := range helpSections {
-		if helpSections[i].title == "LEFT PANEL" {
-			section = &helpSections[i]
-		}
-	}
-	if section == nil {
-		t.Fatalf("expected a LEFT PANEL section")
-	}
-	keys := make(map[string]bool)
-	for _, e := range section.entries {
-		keys[e.keys] = true
-	}
-	if !keys["R"] || !keys["D"] {
-		t.Errorf("expected LEFT PANEL to document R (rename) and D (delete) for custom tags, matching CLAUDE.md's Left Panel table")
 	}
 }
 

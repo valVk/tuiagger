@@ -136,7 +136,7 @@ func TestToggleTagCollapsesAndExpands(t *testing.T) {
 
 func TestCollapseAllAndExpandAll(t *testing.T) {
 	m := New(loadTestSpec(t), "")
-	m = step(m, "c")
+	m = step(m, "-")
 	if len(m.FlatList) != len(m.Folders[""]) {
 		t.Errorf("expected only tag rows after collapse-all, got %d want %d", len(m.FlatList), len(m.Folders[""]))
 	}
@@ -144,7 +144,7 @@ func TestCollapseAllAndExpandAll(t *testing.T) {
 		t.Errorf("expected left index reset to 0 after collapse-all")
 	}
 
-	m = step(m, "x")
+	m = step(m, "+")
 	if len(m.FlatList) != len(m.Folders[""])+len(m.Spec.Endpoints) {
 		t.Errorf("expected all endpoints back after expand-all, got %d", len(m.FlatList))
 	}
@@ -214,7 +214,7 @@ func TestResponseTabCyclingOnlyOnEndpointRows(t *testing.T) {
 	if len(codes) < 2 {
 		t.Skip("selected endpoint doesn't have multiple response codes to cycle")
 	}
-	m = step(m, "/")
+	m = step(m, "tab")
 	if m.ResponseTab != 1 {
 		t.Errorf("expected response tab to advance to 1, got %d", m.ResponseTab)
 	}

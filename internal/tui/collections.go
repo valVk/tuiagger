@@ -40,7 +40,7 @@ func (m Model) enterCollectionPrompt(kind collectionPromptKind, id, value string
 	if m.Store == nil {
 		return m
 	}
-	input := textinput.New()
+	input := newTextInput()
 	input.Prompt = ""
 	input.Width = 52
 	input.SetValue(value)
@@ -274,16 +274,13 @@ func (m Model) loadSpecs() Model {
 	return m
 }
 
-// specOf returns the spec and selected server that apply to a collection:
-// its own, or those of the one with the id "" for a group without a spec.
-func (m Model) specOf(id string) (*openapi.ParsedSpec, int) {
+// specOf returns the spec that applies to a collection and the collection
+// whose selected server does: its own, or those of the one with the id "" for a group without a spec.
+func (m Model) specOf(id string) (*openapi.ParsedSpec, *storage.Collection) {
 	if c := m.collection(id); c != nil && m.Specs[id].ParsedSpec != nil {
-		return m.Specs[id].ParsedSpec, c.Server
+		return m.Specs[id].ParsedSpec, c
 	}
-	if c := m.collection(""); c != nil {
-		return m.Spec, c.Server
-	}
-	return m.Spec, 0
+	return m.Spec, m.collection("")
 }
 
 // variables are those that apply in a collection.
@@ -297,17 +294,9 @@ func (m Model) variables(id string) map[string]string {
 
 // baseURL is where a collection's requests go.
 func (m Model) baseURL(id string) string {
-	spec, server := m.specOf(id)
-	return runner.ResolveBaseURL(spec.Spec.Servers, server, m.variables(id))
-}
-
-func (m Model) cycleCollectionServer(c *storage.Collection) Model {
-	own := m.Specs[c.ID]
-	if own.ParsedSpec == nil || len(own.Spec.Servers) < 2 {
-		m.Notice = c.Name + " has no other servers"
-		return m
-	}
-	return m.selectServer(serverRow{ID: c.ID, Index: (c.Server + 1) % len(own.Spec.Servers)})
+	spec, owner := m.specOf(id)
+	servers, selected := runner.Servers(spec.Spec, owner)
+	return runner.ResolveBaseURL(servers, selected, m.variables(id))
 }
 
 // collectionAuthState edits the auth of the collection ID.
@@ -319,7 +308,7 @@ type collectionAuthState struct {
 func (m Model) enterCollectionAuth(c *storage.Collection) Model {
 	form := newAuthForm(c.Auth, m.schemesFor(c.ID))
 	form.Title = "AUTH OF " + ansi.Truncate(c.Name, 40, "..")
-	form.Hint = "inherit: use what its spec asks for (i, then Tab)"
+	form.Hint = "inherit: use what its spec asks for (set in the info panel)"
 	m.CollectionAuth = collectionAuthState{c.ID, form}
 	return m
 }
@@ -455,9 +444,6 @@ func (m Model) handleDeleteConfirmKey(key string) Model {
 			_, err = m.Store.DeleteCustomTag(item.CollectionID, item.TagName)
 		}
 		m = m.reportSave(err)
-		if err == nil && m.Mode == ModeManual {
-			m = m.exitManual()
-		}
 		m.RightScroll = 0
 		return m.refreshSavedRequests()
 	}
@@ -465,8 +451,17 @@ func (m Model) handleDeleteConfirmKey(key string) Model {
 }
 
 // confirmDeleteRequest asks before deleting, from the list or the builder.
-func (m Model) confirmDeleteRequest(r *storage.SavedRequest) Model {
-	m.DeleteConfirm = &FlatListItem{Type: ItemSavedRequest, SavedRequest: r}
+// confirmDelete asks whether to delete a row of the list, if it is one that
+// can be deleted.
+func (m Model) confirmDelete(item *FlatListItem) Model {
+	switch {
+	case item == nil:
+	case item.Type == ItemCollection && item.CollectionID == "" && m.CollectionName == "":
+		m.Notice = "Not deleted: this spec was opened from " + m.Source + ", not from a saved project"
+	case item.Type == ItemSavedRequest || m.canRename(*item):
+		confirm := *item
+		m.DeleteConfirm = &confirm
+	}
 	return m
 }
 
@@ -524,8 +519,8 @@ func (m Model) describeAuth(req storage.ManualRequestState) string {
 
 // renderCollectionLines is browse mode's View for a selected collection.
 func (m Model) renderCollectionLines(c *storage.Collection, width int) []string {
-	banner := dimStyle.Render("[ ") + cyanStyle.Render("Auth (a)") + dimStyle.Render(" ][ ") + cyanStyle.Render("Variables (V)") +
-		dimStyle.Render(" ][ ") + cyanStyle.Render("New request (m)") + dimStyle.Render(" ][ Rename (R) ][ Delete (D) ]")
+	banner := dimStyle.Render("[ ") + cyanStyle.Render("Auth (A)") + dimStyle.Render(" ][ ") + cyanStyle.Render("Variables (V)") +
+		dimStyle.Render(" ][ ") + cyanStyle.Render("New request (m)") + dimStyle.Render(" ][ Rename (R) ][ Delete (x) ]")
 	lines := []string{
 		yellowStyle.Render("COLLECTION ") + boldStyle.Render(c.Name),
 		dimStyle.Render(strings.Repeat("─", width)),
@@ -544,8 +539,8 @@ func (m Model) renderCollectionLines(c *storage.Collection, width int) []string 
 		lines = append(lines, strings.Split(ansi.Wrap(text, width, ""), "\n")...)
 	}
 	server := dimStyle.Render("server: ") + m.baseURL(c.ID)
-	if own.ParsedSpec != nil && len(own.Spec.Servers) > 1 {
-		server += dimStyle.Render("  (s: next)")
+	if own.ParsedSpec != nil {
+		server += dimStyle.Render("  (,: choose)")
 	}
 	lines = append(lines, server)
 	schemes := m.describeSchemes(c.ID)
@@ -556,9 +551,9 @@ func (m Model) renderCollectionLines(c *storage.Collection, width int) []string 
 			wrapped(dimStyle.Render("replaces what the spec asks for: ") + schemes)
 		}
 	case schemes != "":
-		wrapped(dimStyle.Render("auth: ") + schemes + dimStyle.Render("  (i, then Tab: set)"))
+		wrapped(dimStyle.Render("auth: ") + schemes + dimStyle.Render("  (,: set)"))
 	default:
-		lines = append(lines, dimStyle.Render("auth: ")+"its spec asks for none"+dimStyle.Render("  (a: set)"))
+		lines = append(lines, dimStyle.Render("auth: ")+"its spec asks for none"+dimStyle.Render("  (A: set)"))
 	}
 	if c.Source != "" {
 		wrapped(dimStyle.Render("imported from: ") + request.Printable(c.Source) + dimStyle.Render("  (Ctrl+r: update)"))

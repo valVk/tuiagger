@@ -7,7 +7,7 @@ A variable is a name with a text value. Write `{{name}}` in a request, and the v
 | Kind | Set with | Applies to | Stored |
 |------|----------|------------|--------|
 | Collection | Select the collection, press `V`, write one `name=value` per line | That collection | Yes |
-| Environment | `i`, `Tab` to ENVIRONMENTS: `n` creates one, `e` edits it, `i` adds a variable, `Enter` in the list activates it | All collections, while it is active | Yes |
+| Environment | `,`, `j` down to ENVIRONMENTS: `o` creates one, `i` opens it, `o` there adds a variable, `Enter` in the list activates it | All collections, while it is active | Yes |
 | Captured | `=` on a value in a JSON response | Set again after every run of that request | Yes, see below |
 | Script | `pm.variables.set('name', 'value')` | That one run of the request | No |
 | Script, kept | `pm.environment.set('name', 'value')` | Following requests too | Yes, see below |
@@ -35,7 +35,7 @@ Values are always text; there are no numbers or lists. What they become depends 
 | `{petId}` | The path of an endpoint | The path parameter in PARAMETERS, not a variable. Its value may be `{{petId}}` |
 | `{{fake.uuid}}` | The same places as `{{port}}` | [Random data](#random-data) |
 
-To change the port of a spec whose server is `http://localhost:{port}`, set `port=8881`. Nothing else is needed. If the spec lists the allowed values of a server variable, others are ignored.
+To change the port of a spec whose server is `http://localhost:{port}`, set `port=8881`. Nothing else is needed. If the spec lists values for a server variable, yours is used even if it is not among them; the info panel (`,`) shows the value in use and points that out.
 
 The variable `baseUrl` is special: it supplies the host if the spec has none, such as a file whose server is `/api/v3`.
 
