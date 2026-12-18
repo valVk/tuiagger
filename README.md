@@ -4,6 +4,8 @@
 
 A terminal-based UI for viewing and interacting with OpenAPI/Swagger documentation. Navigate endpoints, execute requests, and manage API collections — all without leaving the terminal.
 
+Site: [valvk.github.io/tuiagger](https://valvk.github.io/tuiagger/)
+
 <div align="center">
   <picture>
     <img alt="TUIagger Screenshot" src="./img/demo_ui.png" width="800">

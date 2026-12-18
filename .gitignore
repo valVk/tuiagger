@@ -27,3 +27,7 @@ Thumbs.db
 .claude/*
 !.claude/skills/
 !.claude/skills/**
+
+# Project site
+site/node_modules/
+site/dist/

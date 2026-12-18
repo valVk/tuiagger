@@ -1,0 +1,209 @@
+@import 'tailwindcss';
+
+/* The official JetBrains Mono build: unlike the fontsource subsets it draws
+   the box-drawing characters, so the terminal's borders line up. */
+@font-face {
+  font-family: 'Term Mono';
+  font-weight: 400;
+  font-display: swap;
+  src: url('../node_modules/jetbrains-mono/fonts/webfonts/JetBrainsMonoNL-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Term Mono';
+  font-weight: 700;
+  font-display: swap;
+  src: url('../node_modules/jetbrains-mono/fonts/webfonts/JetBrainsMonoNL-Bold.woff2') format('woff2');
+}
+
+@theme {
+  --font-sans: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Term Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --color-fog: #e6eaee;
+  --color-mist: #f2f4f6;
+  --color-ink: #1d2733;
+  --color-muted: #566373;
+  --color-rule: #c6ced8;
+  --color-term: #1a212b;
+  --color-get: #2d6be4;
+  --color-raised: #ffffff;
+  --color-on-get: #ffffff;
+}
+
+:root {
+  color-scheme: light;
+  --terminal-edge: transparent;
+  --terminal-shadow: rgb(29 39 51 / 0.55);
+}
+
+/* Dark theme, following the visitor's system setting. Unlayered, so it
+   wins over the theme layer above. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --color-fog: #0f141a;
+    --color-mist: #171e27;
+    --color-ink: #e3e8ee;
+    --color-muted: #94a0ae;
+    --color-rule: #2c3642;
+    --color-get: #5c9dff;
+    --color-raised: #212a36;
+    --color-on-get: #0f141a;
+    --terminal-edge: rgb(255 255 255 / 0.08);
+    --terminal-shadow: rgb(0 0 0 / 0.7);
+  }
+}
+
+:root {
+  /* The terminal's palette, close to a common dark theme. */
+  --term-bg: #1a212b;
+  --term-fg: #d5dce4;
+  --ansi-black: #2a323d;
+  --ansi-red: #ef6461;
+  --ansi-green: #4cc38a;
+  --ansi-yellow: #e5b84b;
+  --ansi-blue: #5c9dff;
+  --ansi-magenta: #c58af9;
+  --ansi-cyan: #49c5d6;
+  --ansi-white: #d5dce4;
+  --ansi-bright-black: #6b7685;
+  --ansi-bright-red: #ff8a87;
+  --ansi-bright-green: #7ad9a9;
+  --ansi-bright-yellow: #f2d07a;
+  --ansi-bright-blue: #8ab8ff;
+  --ansi-bright-magenta: #dab0ff;
+  --ansi-bright-cyan: #7fdbe6;
+  --ansi-bright-white: #ffffff;
+}
+
+@layer base {
+  html {
+    background: var(--color-fog);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-get) 25%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-get);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+}
+
+@layer components {
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.75em;
+    height: 1.75em;
+    padding: 0 0.45em;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--color-ink);
+    background: var(--color-raised);
+    border: 1px solid var(--color-rule);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .guide-h {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .guide-p {
+    margin: 0.85rem 0 0;
+    max-width: 38rem;
+    font-size: 0.9375rem;
+    line-height: 1.6;
+    color: var(--color-muted);
+  }
+  .guide-link {
+    color: var(--color-get);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  .guide-list {
+    margin: 1rem 0 0;
+    padding-left: 1.1rem;
+    list-style: disc;
+    font-size: 0.9375rem;
+    line-height: 1.6;
+    color: var(--color-muted);
+  }
+  .guide-list > li + li {
+    margin-top: 0.4rem;
+  }
+  .guide-list > li::marker {
+    color: var(--color-rule);
+  }
+  .guide-steps {
+    counter-reset: step;
+    margin: 1rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+  .guide-steps > li {
+    counter-increment: step;
+    position: relative;
+    padding-left: 2rem;
+  }
+  .guide-steps > li + li {
+    margin-top: 0.7rem;
+  }
+  .guide-steps > li::before {
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: 0.05em;
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    font-weight: 700;
+    color: var(--color-get);
+  }
+
+  /* Inline code in prose. */
+  .ic {
+    padding: 0.08em 0.35em;
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    background: var(--color-mist);
+    border: 1px solid var(--color-rule);
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+  .guide-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+  .guide-table th {
+    padding: 0 1rem 0.5rem 0;
+    font-weight: 600;
+    text-align: left;
+    color: var(--color-muted);
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .guide-table td {
+    padding: 0.6rem 1rem 0.6rem 0;
+    vertical-align: top;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .keycap-dark {
+    color: #fff;
+    background: #2a323d;
+    border-color: #3a4552;
+  }
+}

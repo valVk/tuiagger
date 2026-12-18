@@ -121,6 +121,8 @@ tuiagger/
 ├── scripts/
 │   ├── bump.sh                        # Tags and pushes the next version (task bump:major, bump:minor, bump:patch)
 │   └── smoke_test.py                  # Unattended pty-driven smoke test (task smoke-auto)
+├── site/                              # Project site (Vue + Tailwind, GitHub Pages via .github/workflows/pages.yml)
+│   └── src/data/frames.json           # Demo screens, rendered by TestSiteFrames (task site:frames)
 ├── go.mod
 ├── KEYBINDINGS.md                     # Every keyboard shortcut, for users
 ├── VARIABLES.md                       # Variables, interpolation and random data, for users
