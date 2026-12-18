@@ -93,14 +93,14 @@ func TestInfoPopupClosesOnEsc(t *testing.T) {
 	}
 }
 
-func TestInfoPopupServerSelectionUpdatesSelectedServerAndCloses(t *testing.T) {
+func TestInfoPopupStaysOpenAfterSelectingAServer(t *testing.T) {
 	m := sizedModel(t)
 	if len(m.Spec.Spec.Servers) < 1 {
 		t.Skip("fixture has no servers")
 	}
 	m = step(m, ",", "enter")
-	if m.ShowInfo {
-		t.Errorf("expected Enter to close the info popup, matching useServersKeyboard.ts")
+	if !m.ShowInfo {
+		t.Error("Enter closed the info popup")
 	}
 	if m.collection("").Server != 0 {
 		t.Errorf("expected server 0 selected, got %d", m.collection("").Server)

@@ -323,7 +323,7 @@ func TestInfoPopupListsAllSpecs(t *testing.T) {
 	if m = press(selectRow(t, m, "Deals /list"), runeKey('e')); sent != "/Deals/list deals-key" {
 		t.Errorf("sent %q", sent)
 	}
-	m = step(m, ",", "j", "enter")
+	m = step(m, ",", "j", "enter", "esc")
 	if m = press(selectRow(t, m, "Deals /list"), runeKey('e')); sent != "/Deals/second/list deals-key" || m.collection("").Server != 0 {
 		t.Errorf("sent %q", sent)
 	}
