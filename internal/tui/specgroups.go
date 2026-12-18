@@ -81,7 +81,10 @@ func (m Model) selectServer(row serverRow) Model {
 			c.Server = row.Index
 		}
 	})
-	return m.reportSave(err)
+	if err != nil {
+		m.Info.Servers.Status = err.Error()
+	}
+	return m
 }
 
 // changeServers changes a collection's selected or added servers.

@@ -59,10 +59,10 @@ func TestCustomServer(t *testing.T) {
 	}
 	custom := base + "/{{where}}"
 	servers(base + "/Shop")
-	m = step(m, "enter")
+	m = step(m, "enter", "esc")
 	run("/Shop/list Bearer Shop-token")
 	servers(custom)
-	m = step(m, "enter")
+	m = step(m, "enter", "esc")
 	run("/mine/list Bearer Shop-token")
 
 	servers(custom)

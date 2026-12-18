@@ -70,7 +70,6 @@ func (m Model) handleServersKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	s.Status = ""
 	switch key {
 	case "enter":
-		m.ShowInfo = false
 		return m.selectServer(row), nil
 	case "o", "i", "a":
 		if key != "o" && !row.Custom {
