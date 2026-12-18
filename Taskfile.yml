@@ -98,6 +98,25 @@ tasks:
     cmds:
       - scripts/bump.sh patch
 
+  site:frames:
+    desc: Render the demo screens of the project site from the real app
+    cmds:
+      - TUIAGGER_SITE_FRAMES="$PWD/site/src/data/frames.json" go test ./internal/tui -run TestSiteFrames -count=1
+
+  site:dev:
+    desc: Run the project site locally with live reload
+    dir: site
+    cmds:
+      - npm install
+      - npm run dev
+
+  site:build:
+    desc: Build the project site into site/dist
+    dir: site
+    cmds:
+      - npm ci
+      - npm run build
+
   clean:
     desc: Remove build output
     cmds:
