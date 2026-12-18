@@ -208,10 +208,6 @@ func (m Model) renderStatusBar() string {
 		dynamicHints = m.browseHints()
 	}
 
-	position := fmt.Sprintf("%d/%d", m.safeLeftIndex()+1, len(m.FlatList))
-
-	// StatusBar.tsx's Box also has a default (4-sided) border, and always
-	// appends a "{cols}x{rows}" size indicator after the position.
 	style := lipgloss.NewStyle().
 		Width(m.Width-2).
 		Padding(0, 1).
@@ -236,14 +232,13 @@ func (m Model) renderStatusBar() string {
 	if m.inInsertMode() {
 		left = greenBoldStyle.Render("-- INSERT --")
 	}
-	tail := dimStyle.Render(fmt.Sprintf("  %s  %dx%d", position, m.Width, m.Height))
 	// Drop hints that don't fit: a wrapped status bar makes the whole view
 	// one row too tall. '?' lists every key anyway.
 	avail := m.Width - 4
-	for len(dynamicHints) > 0 && lipgloss.Width(left+renderHints(dynamicHints)+tail) >= avail {
+	for len(dynamicHints) > 0 && lipgloss.Width(left+renderHints(dynamicHints)) >= avail {
 		dynamicHints = dynamicHints[:len(dynamicHints)-1]
 	}
-	right := renderHints(dynamicHints) + tail
+	right := renderHints(dynamicHints)
 	gap := max(avail-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	return style.Render(ansi.Truncate(left+strings.Repeat(" ", gap)+right, max(avail, 1), ""))
 }
